@@ -1,0 +1,101 @@
+<!doctype html><html lang="ru" data-theme="dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-HASH'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'"><title>Zapret Panel</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#15151a;--side:#101014;--ink:#f4f4fa;--sub:#b0afbf;--line:#303038;--edge:#454551;--fill:#24242d;--wash:#292947;--accent:#b2b6ff;--on:#191933;--ok:#74d9ae}
+:root[data-theme=light]{color-scheme:light;--bg:#fff;--side:#f5f5f9;--ink:#1a1a26;--sub:#5d5d70;--line:#e1e1e9;--edge:#cacada;--fill:#f7f7fb;--wash:#e7e8ff;--accent:#4749b7;--on:white;--ok:#116a50}
+body{margin:0;font:14px/1.4 "Segoe UI",sans-serif;color:var(--ink);background:var(--bg);display:grid;grid-template-columns:184px 1fr;height:100vh}
+aside{display:flex;flex-direction:column;gap:24px;padding:24px 12px 16px;background:var(--side);border-right:1px solid var(--line)}
+.brand,button,.row,header,.tools,.network,.foot{display:flex;align-items:center;gap:10px}
+.brand{padding-left:6px;font-size:15px;font-weight:600}img{width:32px;height:32px}
+button,select{font:inherit;font-weight:500;background:var(--fill);border:1px solid var(--edge);color:inherit;padding:7px 14px;border-radius:7px;min-height:36px;cursor:pointer;justify-content:center}
+button:hover:enabled,select:hover:enabled{background:var(--wash);border-color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+:disabled{cursor:default;color:var(--sub);border-color:var(--line)}
+.primary:enabled{background:var(--accent);color:var(--on);border-color:transparent;font-weight:600}
+.primary:enabled:hover{background:var(--accent);filter:brightness(1.09)}
+svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+nav{display:grid;gap:4px}nav button{border-color:transparent;font-weight:400;background:none;justify-content:start;padding:9px 10px;color:var(--sub)}
+nav [aria-current=true]{background:var(--wash);color:var(--accent);font-weight:600}
+.foot{margin-top:auto;align-items:start;flex-direction:column;padding:12px 6px 0;border-top:1px solid var(--line);font-size:13px;color:var(--sub)}
+.foot b:before,.signal:before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin-right:8px;vertical-align:2px}
+.on{color:var(--ok)}
+main{min-width:0;overflow:auto;scrollbar-gutter:stable;padding:24px 24px 16px 36px}
+article{max-width:900px;margin:auto}
+header,.row{justify-content:space-between}
+header{margin-bottom:18px}h1,h2,p{margin:0}h1{font-size:26px;font-weight:600;letter-spacing:-.6px}h2{font-size:16px;font-weight:600}
+p,small,.minor,th,time{color:var(--sub);font-size:13px;font-weight:400}
+p{margin-top:4px;overflow-wrap:anywhere}
+.row{padding:17px 0;border-bottom:1px solid var(--line)}.row>div:first-child{min-width:0}
+.row>button,.row>select{flex:none}
+.top{padding:6px 0 20px}.top h2{font-size:21px;letter-spacing:-.3px}.top p{max-width:420px}.top button{max-width:48%;overflow-wrap:anywhere}select:disabled{opacity:1}
+.network{gap:24px;flex:1}.network div{min-width:114px}
+output{display:block;font-size:16px;font-variant-numeric:tabular-nums;margin-top:4px}
+.tools{flex-wrap:wrap;justify-content:flex-end}
+#profiles{width:204px;max-width:100%}
+.switch{appearance:none;background:var(--sub);padding:3px;border-radius:16px;width:40px;height:23px;cursor:pointer;flex:none;margin:0}
+.switch:before{display:block;content:"";height:17px;width:17px;background:white;border-radius:50%;box-shadow:0 1px 3px #0003}
+.switch:checked{background:var(--accent)}.switch:disabled{cursor:default}.switch:checked:before{background:var(--on);transform:translateX(17px)}
+#notice{margin:14px 0;color:var(--sub);font-size:13px;overflow-wrap:anywhere}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;margin-top:14px}
+td,th{text-align:left;padding:10px 6px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+#events div{padding:12px 0;border-bottom:1px solid var(--line);display:flex;gap:18px}
+[hidden]{display:none!important}
+@media(max-width:850px){body{grid-template-columns:62px 1fr}.brand span,nav span,.foot{display:none}aside{padding:16px 8px}nav button{justify-content:center}main{padding:18px 14px 12px 22px}}
+@media(max-width:680px){.row{flex-wrap:wrap;gap:12px}.network{flex-wrap:wrap;gap:12px}.tools{justify-content:flex-start}main{padding:14px;scrollbar-gutter:auto}.row select{max-width:100%}.network div{min-width:90px}table{font-size:12px;table-layout:fixed}th,td{padding:8px 3px}header{flex-wrap:wrap}#profiles{width:165px}}
+
+#banner{padding:10px 12px;background:var(--wash);border-radius:7px;display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:16px;flex-wrap:wrap}
+#banner button{padding:4px 9px;min-height:30px}
+#scope,#baseTime,#stamp{font-variant-numeric:tabular-nums}
+#scope{display:block;margin-top:6px}
+#progress{margin:12px 0}progress{display:block;width:100%;height:7px;accent-color:var(--accent)}
+#baseline{padding:14px 0;border-bottom:1px solid var(--line);display:flex;gap:12px 28px;align-items:center;flex-wrap:wrap}
+#baseline strong{font-size:14px;font-weight:500}
+#baseline span{display:block;color:var(--sub);font-size:13px}
+#releaseResult{max-width:360px}
+#tools{justify-content:start}.row .tools button{max-width:100%}
+#results td{font-variant-numeric:tabular-nums}td small{display:block;font-size:12px}
+#results td button{font-size:13px;padding:4px 8px;min-height:28px}
+#results td:first-child{max-width:180px}
+#results td:first-child button{max-width:100%;overflow-wrap:anywhere}
+#results button[aria-pressed=true]{background:var(--wash);color:var(--accent)}
+#results th:first-child{width:25%}
+#results th:last-child{width:20%}
+#results .ok{color:var(--ok)}
+@media(max-width:680px){.row>.tools{justify-content:start}#results td:first-child button{padding:3px}#results td small{font-size:11px}.tools button{white-space:normal}}
+#diagnostics>.row{padding:10px 0}
+#diagnostics>.row:first-child{padding-top:0}
+#diagnostics table{margin-top:6px}
+#diagnostics td,#diagnostics th{padding-top:6px;padding-bottom:6px}
+#diagnostics #baseline{padding:10px 0}
+#diagnostics .info{margin:9px 0 0}
+#diagnostics #baseline strong{font-variant-numeric:tabular-nums}
+#diagnostics #probeLive{padding:8px 0;color:var(--ok)}
+#diagnostics #probeLive[hidden]{display:none}
+#diagnostics th:nth-child(2),#diagnostics th:nth-child(3){width:26%}
+</style>
+<aside><div class="brand"><img alt="" src="data:image/png;base64,ICON"><span>Zapret Panel</span></div><nav aria-label="Разделы"></nav><div class="foot"><b id="live"></b><small id="version"></small></div></aside>
+<main><article><header><h1>Zapret</h1><select aria-label="Тема" id="theme"><option>Как в Windows</option><option>Светлая</option><option>Тёмная</option></select></header>
+<div id="banner" role="status" hidden><strong id="bannerTitle"></strong><div class="tools"><button data-op="release-open">Открыть релиз</button><button data-op="release-hide">Скрыть</button></div></div>
+<div id="progress" hidden><p id="step"></p><progress id="bar" aria-label="Сравнение профилей"></progress></div>
+<section>
+<div class="row top"><div><h2 id="headline"></h2><p id="subtitle"></p></div><button class="primary" data-op="power" id="power"></button></div>
+<div class="row"><div><h2>Профиль</h2><p id="engine"></p></div><div class="tools"><select id="profiles" aria-label="Профиль"></select><button id="search">Автоподбор</button></div></div>
+<div class="row"><div style="flex:1"><p style="margin:0 0 8px">Задержка HTTPS</p><div class="network"><div>Discord<output id="discord"></output></div><div>YouTube<output id="youtube"></output></div></div><small id="scope"></small></div><button data-op="probe">Проверить</button></div>
+<div class="row"><div><h2>Telegram Desktop</h2><p id="proxy"></p></div><div class="tools"><button data-op="open-telegram" id="open">Открыть Telegram</button><button data-op="telegram" id="telegram"></button></div></div>
+<label class="row"><div>Запускать последний профиль<p>При открытии панели с правами администратора</p></div><input type="checkbox" class="switch" data-key="autoProfile" data-action="auto-profile"></label>
+</section>
+<section hidden id="diagnostics"><div class="row"><h2>Задержка HTTPS</h2><button data-op="copy">Скопировать отчёт</button></div><div class="row tools"><button data-op="probe">Проверить HTTPS</button><button data-op="quick">Сравнить все</button><button class="primary" id="full"></button></div><div id="probeLive" hidden></div><div id="baseline"><div><strong>Без Zapret</strong><span id="baseTime"></span></div><div><span>Discord</span><strong id="baseD"></strong></div><div><span>YouTube</span><strong id="baseY"></strong></div></div>
+<div class="row"><label for="sort">Профили</label><select id="sort"><option value="best">Сначала доступные</option><option value="speed">По задержке</option><option value="order">По порядку</option></select></div>
+<p class="info">Один проход для сравнения. Полная проверка повторяет успешные замеры.</p>
+<table id="results"><thead><tr><th>Профиль</th><th>Discord</th><th>YouTube</th><th>Итог</th></tr></thead><tbody></tbody></table><p id="empty">Нет профилей</p></section>
+<section hidden><p>События текущего сеанса</p><div id="events"></div></section>
+<section hidden>
+<label class="row">Открывать панель при входе в Windows<input type="checkbox" class="switch" data-key="autoStart" data-action="auto-start"></label>
+<label class="row">Автоматически менять профиль при сбое<input type="checkbox" class="switch" data-key="autoAlt" data-action="alt"></label>
+<label class="row">Автоматически обновлять Flowseal<input type="checkbox" class="switch" data-key="autoUpdates" data-action="auto-updates"></label>
+<div class="row"><div><h2>Flowseal</h2><p id="build"></p></div><button data-op="update-flowseal">Обновить Flowseal</button></div>
+<div class="row"><div><h2>Zapret Panel Classic</h2><p id="about"></p><p id="releaseResult" role="status"></p></div><div class="tools"><button id="releasePage" data-op="release-open" hidden>Открыть релиз</button><button data-op="release-check">Проверить версию</button></div></div>
+<p>Автопроверка раз в сутки. Панель только сообщает о стабильных релизах.</p>
+<div class="row tools" id="tools"><button data-op="shortcut">Создать ярлык на рабочем столе</button><button data-op="folder">Открыть папку приложения</button></div><p id="desktopNote" role="status"></p>
+</section><div role="status" id="notice"></div></article></main>
+<script>SCRIPT</script></html>
