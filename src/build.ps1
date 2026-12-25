@@ -13,12 +13,14 @@ python render.py
 if ($LASTEXITCODE -ne 0) {throw 'UI build failed'}
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $flags = @('/nologo','/optimize+','/langversion:5','/platform:x64','/target:winexe','/codepage:65001','/win32manifest:dpi.manifest','/win32icon:Panel.ico','/resource:page.html,PanelWeb.page',"/out:$folder/ZapretPanel.exe","/resource:$sdk/runtimes/win-x64/native/WebView2Loader.dll,PanelWeb.Loader.dll")
-foreach ($dll in @('System','System.Core','System.Windows.Forms','System.Drawing','System.Web.Extensions','System.Security','System.IO.Compression','Microsoft.CSharp')) { $flags += "/r:$dll.dll" }
+foreach ($dll in @('System','System.Management','System.Core','System.Windows.Forms','System.Drawing','System.Web.Extensions','System.Security','System.IO.Compression','Microsoft.CSharp')) { $flags += "/r:$dll.dll" }
 foreach ($dll in @('Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll')) {
     $flags += "/r:$sdk/lib/net462/$dll"
     $flags += "/resource:$sdk/lib/net462/$dll,PanelWeb.$dll"
 }
-& $compiler @flags ZapretPanel.cs Classic.cs AppStorage.cs PanelInstance.cs PanelHost.cs UiDialog.cs Version.cs
+& $compiler @flags ZapretPanel.cs Repair.cs YouTubeDns.cs Classic.cs AppStorage.cs PanelInstance.cs PanelHost.cs UiDialog.cs Version.cs
 if ($LASTEXITCODE -ne 0) {throw 'Compilation failed'}
 New-Item -ItemType Directory -Force "$folder/Telegram" | Out-Null
 Copy-Item ../licenses/WebView2-*.txt $folder -Force
+
+Copy-Item ../licenses/Inter-OFL.txt $folder -Force

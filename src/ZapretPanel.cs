@@ -448,12 +448,12 @@ sealed partial class PanelApp : Form {
   }
  }
  object PanelState(){
-  return new{kind="shell",theme=dark?"dark":"light",themeMode=theme.SelectedIndex,version=typeof(PanelApp).Assembly.GetName().Version.ToString(3)+"-test.3",fixture=preview,localBuild=true,
-   zapret=new{releaseText=release.Text,releaseBusy,showRelease,releaseTag=release.Tag,desktopNote,
+  return new{kind="shell",theme=dark?"dark":"light",themeMode=theme.SelectedIndex,version=typeof(PanelApp).Assembly.GetName().Version.ToString(3)+"-test.7",fixture=preview,localBuild=true,
+   zapret=new{diagnosticOnly=DiagnosticOnly(),repairChoices=RepairChoices(),selectedId,repairText,repairAdapter,repairEnabled,repairBusy,repairBackup,systemDns,controlDns,releaseText=release.Text,releaseBusy,showRelease,releaseTag=release.Tag,desktopNote,
     measureTime,measureSource,directTime,baseD=Direct(directReadings,0),baseY=Direct(directReadings,1),completed,total,scanStep,
     headline=headline.Text,subtitle=subtitle.Text,primary=primary.Text,canPower=primary.Enabled,
     online=live!=null,testing=cancel!=null,canStop=stop.Enabled,canSearch=again.Enabled,canQuick=fastAll.Enabled,canFull=check.Enabled,
-    canProbe=refresh.Enabled,canPick=profiles.Enabled,canTelegram=telegram.Enabled,telegram=telegram.Text,proxy=proxyNote.Text,proxyReady=proxyReady,
+    probing=singleProbe!=null,canProbe=refresh.Enabled,canPick=profiles.Enabled,canTelegram=telegram.Enabled,telegram=telegram.Text,proxy=proxyNote.Text,proxyReady=proxyReady,
     canTelegramOpen=connectTelegram.Enabled,autoAlt=autoSwitch.Checked,autoUpdates=automatic.Checked,autoStart=!preview&&startupEnabled,autoProfile=autoProfile,
     discord=discordChip.Text,youtube=youtubeChip.Text,engine=ver.Text,selected=profiles.SelectedIndex,
     active=NameOf(activeProfile),recommended=NameOf(recommendation),status=status.Text,
@@ -466,6 +466,10 @@ sealed partial class PanelApp : Form {
   if(!op.StartsWith("panel:",StringComparison.Ordinal))return;
   if(preview)return;
   switch(op){
+  case "panel:dns-retry":await RepairAction("retry");break;
+  case "panel:dns-pick":PickAdapter(value as string);break;
+  case "panel:dns-enable":await RepairAction("on");break;
+  case "panel:dns-disable":await RepairAction("off");break;
   case "panel:release-check":await CheckRelease(true);break;
   case "panel:release-hide":showRelease=false;break;
   case "panel:release-open":DesktopAction("release");break;
@@ -479,7 +483,7 @@ sealed partial class PanelApp : Form {
   case "panel:search":if(again.Enabled)await Scan(true);break;
   case "panel:quick":if(fastAll.Enabled)await Scan(true,true);break;
   case "panel:full":if(check.Enabled)await Scan(false);break;
-  case "panel:probe":if(refresh.Enabled){if(live==null)await ProbeWithoutZapret();else await RefreshNetwork();}break;
+  case "panel:probe":if(singleProbe!=null){singleProbe.Cancel();break;}if(refresh.Enabled){if(live==null)await ProbeWithoutZapret();else await RefreshNetwork();}break;
   case "panel:alt":if(value is bool&&SaveSwitch(Path.Combine(AppStorage.Root,"flowseal-auto-strategy.txt"),(bool)value))autoSwitch.Checked=(bool)value;break;
   case "panel:auto-start":if(value is bool)SetStartup((bool)value);break;
   case "panel:auto-profile":if(value is bool&&SaveSwitch(AutoProfilePreference,(bool)value))autoProfile=(bool)value;break;
@@ -673,7 +677,7 @@ sealed partial class PanelApp : Form {
  public PanelApp(bool demo=false) {
   preview=demo;
   if(!preview)Opacity=0;
-  Text="Zapret Panel Classic · Тест "+typeof(PanelApp).Assembly.GetName().Version.ToString(3);StartPosition=FormStartPosition.Manual;
+  Text="Zapret Panel Classic · Тест "+typeof(PanelApp).Assembly.GetName().Version.ToString(3)+"-test.7";StartPosition=FormStartPosition.Manual;
   AutoScaleDimensions=new SizeF(96,96);AutoScaleMode=AutoScaleMode.Dpi;Font=new Font("Segoe UI",10);
   MinimumSize=new Size(420,420);
   page.Dock=DockStyle.Fill;page.Padding=new Padding(16,12,16,12);page.ColumnCount=1;page.RowCount=6;
@@ -789,7 +793,7 @@ sealed partial class PanelApp : Form {
    SetDetails(false);
    if(!preview){SizeCommonWindow();await StartWebUi();if(IsDisposed||closing)return;InitReleases();BeginInvoke(new Action(async()=>await CheckRelease(false)));}
    if(automatic.Checked&&!preview)await Download(false);
-   if(!preview)await StartPreferredProfile();
+   if(!preview){await StartPreferredProfile();if(!closing&&!IsDisposed)StartRepair();}
   };
   updates.Interval=6*60*60*1000;updates.Tick+=async(s,e)=>{if(automatic.Checked)await Download(false);};if(!preview)updates.Start();
   heartbeat.Interval=1200;heartbeat.Tick+=(s,e)=>{if(live!=null&&!working&&!recovering&&engine!=null&&!engine.Running()){if(autoSwitch.Checked&&gate.SeenHealthy&&DateTime.UtcNow>=retryAfter){BeginInvoke(new Action(async()=>await Recover()));}else{StopLive();status.Text="Процесс профиля завершился.";RefreshButtons();}}};if(!preview)heartbeat.Start();
@@ -803,7 +807,8 @@ sealed partial class PanelApp : Form {
    if(e.CloseReason==CloseReason.UserClosing&&(working||recovering)){
     e.Cancel=true;if(recovering)abortRecovery=true;if(cancel!=null)cancel.Cancel();return;
    }
-   closing=true;StopProxy();StopLive();
+   if(repairBusy&&e.CloseReason==CloseReason.UserClosing){stopRepair=true;e.Cancel=true;return;}
+   repairTimer.Stop();closing=true;if(singleProbe!=null)singleProbe.Cancel();StopProxy();StopLive();
   };
   Activated+=(s,e)=>{if(theme.SelectedIndex==0&&dark!=SystemDark())ApplyTheme();};
   RefreshButtons();
@@ -867,7 +872,7 @@ sealed partial class PanelApp : Form {
   RefreshButtons();
  }
  void Adopt() {if(pending!=null&&!working&&!recovering&&live==null){engine=pending;pending=null;Populate();}}
- void StopLive() {if(live!=null){live.Dispose();live=null;}activeProfile=null;liveReadings=null;Adopt();}
+ void StopLive() {if(singleProbe!=null)singleProbe.Cancel();if(live!=null){live.Dispose();live=null;}activeProfile=null;liveReadings=null;Adopt();}
  async Task Download(bool manual) {
   if(updating||closing)return;
   updating=true;RefreshButtons();
@@ -899,8 +904,18 @@ sealed partial class PanelApp : Form {
    using(cancel.Register(()=>req.Abort()))using(var r=(HttpWebResponse)req.GetResponse()) return (int)r.StatusCode==200||(int)r.StatusCode==204?"HTTP "+(int)r.StatusCode+" | "+elapsed.ElapsedMilliseconds:"HTTP "+(int)r.StatusCode;
   }catch(WebException e){using(var r=e.Response as HttpWebResponse){if(r!=null)return "HTTP "+(int)r.StatusCode;}return cancel.IsCancellationRequested?"Отменено":e.Status==WebExceptionStatus.Timeout?"Тайм-аут":"Нет связи";}
  }
- static async Task<string[]> Pair(CancellationToken t,int timeout) {
-  return await Task.WhenAll(Task.Run(()=>Probe("https://discord.com/api/v10/gateway",t,timeout)),Task.Run(()=>Probe("https://www.youtube.com/generate_204",t,timeout)));
+ CancellationTokenSource singleProbe;
+ static Task<string> Request(string url,CancellationToken t,int timeout){
+  return Task.Run(()=>Probe(url,t,timeout),t);
+ }
+ async Task<string[]> Pair(CancellationToken t,int timeout,string dns) {
+  t.ThrowIfCancellationRequested();
+  var discord=Request("https://discord.com/api/v10/gateway",t,timeout);
+  var youtube=diagnosticAddress!=null?DiagnosticDns.Measure(diagnosticAddress,t,timeout):dns==null?Request(YouTubeDns.Url,t,timeout):Task.FromResult(dns);
+  var pair=await Task.WhenAll(discord,youtube);
+  t.ThrowIfCancellationRequested();
+  if(pair[1]=="Нет связи")pair[1]="Сбой HTTPS";
+  return pair;
  }
  static bool YouOk(string s) {return s.StartsWith("HTTP 204 | ",StringComparison.Ordinal);}
  static bool DiscordOk(string s) {return s.StartsWith("HTTP 200 | ",StringComparison.Ordinal);}
@@ -938,26 +953,31 @@ sealed partial class PanelApp : Form {
  async Task ProbeWithoutZapret(){
   if(working||refreshing||recovering)return;
   if(Engine.ExternalRunning()){status.Text="Обнаружена другая копия Zapret. Проверка без профиля недоступна.";return;}
-  refreshing=true;status.Text="Проверяю Discord и YouTube по HTTPS…";RefreshButtons();
+  refreshing=true;singleProbe=new CancellationTokenSource();status.Text="Проверяю DNS YouTube…";RefreshButtons();
   try{
-   var results=await Pair(CancellationToken.None,3500);
+   var t=singleProbe.Token;var dns=await PrepareDns(t);
+   var results=await Pair(t,3500,dns);
    if(closing||IsDisposed)return;
    showDirect=true;directTime=Stamp();directReadings=results;lastNetworkCheck=DateTime.Now;
-   status.Text="HTTPS без Zapret проверен в "+lastNetworkCheck.ToString("HH:mm:ss")+".";
-  }finally{refreshing=false;if(!closing&&!IsDisposed)RefreshButtons();}
+   status.Text=dns??("HTTPS без Zapret проверен в "+lastNetworkCheck.ToString("HH:mm:ss")+".");
+  }catch(OperationCanceledException){if(!closing&&!IsDisposed)status.Text="Проверка отменена";}
+  finally{singleProbe.Dispose();singleProbe=null;refreshing=false;if(!closing&&!IsDisposed)RefreshButtons();}
  }
  async Task RefreshNetwork(bool watch=false) {
   if(live==null||working||refreshing||recovering)return;
-  var running=live;bool switchNow=false;refreshing=true;RefreshButtons();
+  var running=live;bool switchNow=false;refreshing=true;singleProbe=new CancellationTokenSource();RefreshButtons();
   try {
-   var res=await Pair(CancellationToken.None,3500);
+   var t=singleProbe.Token;var dns=await PrepareDns(t);
+   var res=await Pair(t,3500,dns);
    if(IsDisposed||closing||live!=running)return;
    liveTime=Stamp();liveReadings=res;lastNetworkCheck=refreshedAt=DateTime.Now;
+   if(dns!=null){status.Text=dns;return;}
    int failed=(DiscordOk(res[0])?0:1)|(YouOk(res[1])?0:2);
    if(watch||failed==0)switchNow=gate.Sample(failed)&&watch&&autoSwitch.Checked&&DateTime.UtcNow>=retryAfter;
    if(!watch)status.Text="HTTPS проверен в "+refreshedAt.ToString("HH:mm:ss")+". Это не пинг голосового чата.";
    else if(failed!=0&&gate.SeenHealthy&&!switchNow) status.Text="Один из HTTPS-адресов не отвечает. Перепроверю.";
-  }finally{refreshing=false;if(!closing&&!IsDisposed)RefreshButtons();}
+  }catch(OperationCanceledException){if(!closing&&!IsDisposed)status.Text="Проверка отменена";}
+  finally{singleProbe.Dispose();singleProbe=null;refreshing=false;if(!closing&&!IsDisposed)RefreshButtons();}
   if(switchNow&&!closing&&live==running)await Recover();
  }
  static string Preferred() {try{return File.Exists(LastProfile)?File.ReadAllText(LastProfile).Trim():"";}catch{return "";}}
@@ -967,6 +987,7 @@ sealed partial class PanelApp : Form {
 
  string BuildReport(){
   var report=new StringBuilder("Zapret Panel Classic · "+typeof(PanelApp).Assembly.GetName().Version.ToString(3)).AppendLine()
+   .AppendLine("Последняя проверка DNS Windows · "+systemDns+" | Контроль · "+controlDns)
    .AppendLine("Задержка HTTPS | Discord | YouTube")
    .AppendLine("Без Zapret "+directTime+" | "+Anonymous(Direct(directReadings,0))+" | "+Anonymous(Direct(directReadings,1)));
   if(live!=null)report.AppendLine("Активный профиль "+liveTime+" | "+Anonymous(Direct(liveReadings,0))+" | "+Anonymous(Direct(liveReadings,1)));
@@ -1016,7 +1037,7 @@ sealed partial class PanelApp : Form {
   }finally{telegramBusy=false;if(!closing&&!IsDisposed)RefreshButtons();}
  }
  async Task Recover() {
-  if(recovering||working||!autoSwitch.Checked||live==null||DateTime.UtcNow<retryAfter)return;
+  if(recovering||working||refreshing||!autoSwitch.Checked||live==null||DateTime.UtcNow<retryAfter)return;
   recovering=true;abortRecovery=false;retryAfter=DateTime.UtcNow.AddMinutes(5);
   string previous=activeProfile;
   try {
@@ -1025,6 +1046,7 @@ sealed partial class PanelApp : Form {
    if(abortRecovery||!autoSwitch.Checked||closing)return;
    await Scan(true,false,previous);
    if(abortRecovery||!autoSwitch.Checked||closing)return;
+   if(directReadings!=null&&YouTubeDns.Diagnostic(directReadings[1]))return;
    string next=recommendation??previous;
    if(next==null)return;
    await StartProfile(next);
@@ -1039,13 +1061,16 @@ sealed partial class PanelApp : Form {
   int best=-1;var winners=new List<DataGridViewRow>();
   try {
 
-   status.Text="Проверяю связь без профиля…";
-   var baseline=await Pair(t,fast?2000:4500); t.ThrowIfCancellationRequested();lastNetworkCheck=DateTime.Now;
+   status.Text="Проверяю DNS YouTube…";
+   var dns=await PrepareDns(t);t.ThrowIfCancellationRequested();
+   status.Text=dns??"Проверяю связь без профиля…";
+   var baseline=await Pair(t,fast?2000:4500,dns); t.ThrowIfCancellationRequested();lastNetworkCheck=DateTime.Now;
    int tested=0;
    directReadings=baseline;directTime=Stamp();showDirect=true;RefreshButtons();
    if(SkipProfiles(fast,all,baseline)){status.Text="Оба сервиса отвечают без Zapret. Выбор профиля сохранён.";return;}
    foreach(DataGridViewRow row in grid.Rows)for(int c=1;c<=3;c++){row.Cells[c].Value=c==3?"Не проверен":"—";row.Cells[c].Style.ForeColor=Color.Empty;}
    foreach(DataGridViewRow r in grid.Rows)r.Tag=null;
+   if(recovering&&dns!=null){abortRecovery=true;status.Text=dns;return;}
    var previous=Preferred();
    foreach(DataGridViewRow row in grid.Rows.Cast<DataGridViewRow>().Where(x=>!String.Equals((string)x.Cells[0].Value,exclude,StringComparison.OrdinalIgnoreCase)).OrderBy(x=>fast&&String.Equals((string)x.Cells[0].Value,previous,StringComparison.OrdinalIgnoreCase)?0:1)) {
     tested++;scanStep=NameOf(Convert.ToString(row.Cells[0].Value));
@@ -1056,9 +1081,9 @@ sealed partial class PanelApp : Form {
       if(!await engine.WaitReady(t)){
        t.ThrowIfCancellationRequested();row.Cells[3].Value="Не запустился";row.Cells[1].Value=row.Cells[2].Value="Запуск";
       }else{
-      var res=await Pair(t,fast?2000:4500); t.ThrowIfCancellationRequested();lastNetworkCheck=DateTime.Now;
+      var res=await Pair(t,fast?2000:4500,dns==YouTubeDns.Missing?dns:null); t.ThrowIfCancellationRequested();lastNetworkCheck=DateTime.Now;
       bool d=DiscordOk(res[0]), y=YouOk(res[1]);
-      if(d&&y&&!all){var repeat=await Pair(t,fast?2600:4500);t.ThrowIfCancellationRequested();d=DiscordOk(repeat[0]);y=YouOk(repeat[1]);res=repeat;}
+      if(d&&y&&!all){var repeat=await Pair(t,fast?2600:4500,null);t.ThrowIfCancellationRequested();d=DiscordOk(repeat[0]);y=YouOk(repeat[1]);res=repeat;}
       row.Cells[1].Value=ResultText(res[0],d);row.Cells[2].Value=ResultText(res[1],y);row.Cells[3].Value=d&&y?"2 из 2":d||y?"1 из 2":"0 из 2";
       if(d)row.Cells[1].Style.ForeColor=mint;if(y)row.Cells[2].Style.ForeColor=healthy;
       int score=(d?1:0)+(y?1:0);
@@ -1077,11 +1102,12 @@ sealed partial class PanelApp : Form {
     if(engine.Running())throw new InvalidOperationException("Предыдущий профиль не завершился. Следующий не запущен.");
    }
    t.ThrowIfCancellationRequested();
-   if(best>0) {
+   if(best>0&&dns!=YouTubeDns.Missing) {
 
     foreach(var row in winners){row.Cells[3].Style.ForeColor=mint;if(best==2)row.Cells[3].Value="Оба доступны";}
     if(fast&&!all&&best==2&&!(DiscordOk(baseline[0])&&YouOk(baseline[1]))){showDirect=false;recommendation=(string)winners[0].Cells[0].Value;Remember(recommendation);profiles.SelectedItem=profiles.Items.Cast<Entry>().FirstOrDefault(x=>x.File==recommendation);}
    }
+   if(dns==YouTubeDns.Missing){status.Text=dns+". Проверен только Discord. Профиль не выбран.";return;}
    status.Text=(DiscordOk(baseline[0])&&YouOk(baseline[1]))?"Оба адреса отвечали и без Zapret. Тест не доказал, что профиль нужен.":all?("Сравнение: "+tested+" из "+grid.Rows.Count+". Профиль не включён."):fast&&best==2?("Подходящий профиль найден. Проверено "+tested+" из "+grid.Rows.Count+". Он не оставлен включённым."):best>0?"Готово. Лучшие ответы подсвечены. Ни один профиль не оставлен включённым.":fast?"Быстрый поиск не нашёл профиль. Попробуй полную проверку с более длинным тайм-аутом.":"Ни один профиль не прошёл проверку HTTPS.";
   } catch(OperationCanceledException){if(recovering)abortRecovery=true;status.Text="Проверка остановлена. Профиль не оставлен включённым.";}
   catch(Exception e){status.Text="Проверка остановлена: "+e.Message;}
@@ -1141,6 +1167,29 @@ sealed partial class PanelApp : Form {
      }
     }
    } finally {Directory.Delete(root,true);}
+  }
+ }
+}
+
+sealed partial class PanelApp {
+ string systemDns="Не проверено",controlDns="Не использован",diagnosticAddress;
+ async Task<string> PrepareDns(CancellationToken t){
+  diagnosticAddress=null;systemDns="Проверка…";controlDns="Не использован";
+  try{
+   var result=await YouTubeDns.Check(t);
+   systemDns=result??DiagnosticDns.Found;
+   if(result!=YouTubeDns.Missing)return result;
+   controlDns="Проверка…";
+   string value=await DiagnosticDns.Lookup(t);
+   t.ThrowIfCancellationRequested();
+   System.Net.IPAddress ip;
+   if(!System.Net.IPAddress.TryParse(value,out ip)){controlDns=value;return result;}
+   diagnosticAddress=value;controlDns=DiagnosticDns.Found+" · только панель";
+   return null;
+  }catch(OperationCanceledException){
+   if(systemDns=="Проверка…")systemDns="Отменено";
+   if(controlDns=="Проверка…")controlDns="Отменено";
+   throw;
   }
  }
 }

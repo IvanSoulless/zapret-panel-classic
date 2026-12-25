@@ -3,8 +3,8 @@ using System.IO;
 using Microsoft.Win32;
 
 internal static class AppStorage {
- internal const string Name="ZapretPanel-Classic-Test";
- internal const string InstanceScope="classic-test";
+ internal const string Name="ZapretPanel-Classic-DnsPreview7";
+ internal const string InstanceScope="classic-dnspreview7";
  internal static string TestRoot;
  internal static string Root {
   get{

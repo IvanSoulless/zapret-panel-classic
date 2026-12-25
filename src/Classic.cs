@@ -40,7 +40,7 @@ internal sealed class ReleaseInfo {
  internal static ReleaseInfo Fetch(){
   try{
    var req=(HttpWebRequest)WebRequest.Create("https://api.github.com/repos/"+Project+"/releases?per_page=30");
-   req.UserAgent="ZapretPanelClassic/1.1.0";req.Timeout=9000;req.ReadWriteTimeout=9000;req.AllowAutoRedirect=false;
+   req.UserAgent="ZapretPanelClassic/1.1.1";req.Timeout=9000;req.ReadWriteTimeout=9000;req.AllowAutoRedirect=false;
    using(var r=(HttpWebResponse)req.GetResponse()){
     if(r.StatusCode!=HttpStatusCode.OK)return new ReleaseInfo(Failed);
     using(var reader=new StreamReader(r.GetResponseStream())){
@@ -108,7 +108,7 @@ sealed partial class PanelApp {
    if(action=="folder"){Process.Start(new ProcessStartInfo(folder){UseShellExecute=true});return;}
    var desktop=Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
    if(String.IsNullOrEmpty(desktop))throw new IOException();
-   var path=Path.Combine(desktop,"Zapret Panel Classic.lnk");
+   var path=Path.Combine(desktop,"Zapret Panel Classic DNS Preview 7.lnk");
    if(File.Exists(path)){desktopNote="Ярлык уже существует";return;}
    dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell",true));
    dynamic shortcut=shell.CreateShortcut(path);
@@ -127,7 +127,8 @@ sealed partial class PanelApp {
  }
  static string Reading(string s){
   if(String.IsNullOrWhiteSpace(s)||s=="—")return "Не проверено";
-  if(s=="Тайм-аут"||s=="Отменено"||s.StartsWith("ОК · "))return s;
+  if(s=="Сбой HTTPS")return s;
+  if(YouTubeDns.Diagnostic(s)||s=="Тайм-аут"||s=="Отменено"||s.StartsWith("ОК · "))return s;
   return "Ошибка · "+s;
  }
  static string Cell(DataGridViewRow row,int col){
@@ -137,6 +138,7 @@ sealed partial class PanelApp {
   return pair==null?"Не проверено":Reading(ResultText(pair[i],i==0?DiscordOk(pair[i]):YouOk(pair[i])));
  }
  internal static string Anonymous(string value){
+  if(YouTubeDns.Diagnostic(value)||value=="Сбой HTTPS")return value;
   return Regex.IsMatch(value??"",@"\A(?:ОК · \d+ мс|Тайм-аут|Не проверено|Отменено|Ошибка · (?:HTTP \d{3}|Нет связи|Запуск))\z")?value:"Ошибка";
  }
 }

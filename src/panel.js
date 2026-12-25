@@ -50,9 +50,32 @@ function rows(){
  }
 }
 id('sort').onchange=rows;
+id('repairRetry').onclick=()=>send('panel:dns-retry');
+id('repairNic').onchange=e=>send('panel:dns-pick',e.target.value);
+id('repairToggle').onchange=e=>{
+ const on=e.target.checked;e.target.checked=!on;
+ send(on?'panel:dns-enable':'panel:dns-disable');
+};
+id('restoreDns').onclick=()=>send('panel:dns-disable');
 function render(f){
  if(f.kind!=='shell')return;
  const s=f.zapret;
+ const choices=s.repairChoices||[],nic=id('repairNic'),choiceKey=JSON.stringify(choices);
+ if(nic.dataset.key!==choiceKey){
+  nic.replaceChildren(new Option('Выберите адаптер',''),...choices.map(a=>new Option(a.label,a.id)));
+  nic.dataset.key=choiceKey;
+ }
+ nic.value=s.selectedId||'';nic.hidden=!choices.length;
+ nic.disabled=!!(f.fixture||s.repairEnabled||s.repairBusy||s.repairBackup||choices.length===1);
+ id('repairHint').textContent=s.diagnosticOnly?'Только диагностика · повторная проверка через две минуты.':'Google DNS для всех программ на адаптере. Перед сменой сети восстановите DNS.';
+ id('repairRetry').disabled=!!(f.fixture||s.repairBusy||s.testing||s.probing);
+ id('repairToggle').checked=!!s.repairEnabled;
+ id('repairToggle').disabled=f.fixture||(!s.repairEnabled&&(s.diagnosticOnly||s.repairBackup||s.repairBusy||s.testing||s.probing||choices.length>1&&!s.selectedId));
+ const repairWait=s.testing||s.probing?'Идёт проверка профилей или HTTPS. Дождитесь завершения.':null;
+ id('repairState').textContent=(s.repairAdapter?s.repairAdapter+' · ':'')+(s.repairBusy?'Проверка…':repairWait||s.repairText||'Выключено');
+ id('restoreDns').hidden=!s.repairBackup;
+ id('restoreDns').disabled=f.fixture;
+
  id('probeLive').hidden=!s.online;
  id('probeLive').textContent=s.measureSource+' · '+(s.measureTime||'Нет замера')+' · '+s.discord+' · '+s.youtube;
  id('scope').textContent=s.measureSource+' · '+(s.measureTime||'Нет замера');
@@ -61,6 +84,9 @@ function render(f){
  id('banner').hidden=!s.showRelease;
  id('bannerTitle').textContent='Доступна Classic '+s.releaseTag;
  id('releasePage').hidden=!s.releaseTag||s.showRelease;
+ id('dnsMode').textContent=(s.controlDns||'').includes('только панель')?'Резервный DNS · только в панели':'';
+ id('sysDns').textContent=s.systemDns||'Не проверено';
+ id('altDns').textContent=s.controlDns||'Не использован';
  id('releaseResult').textContent=s.releaseBusy?'Проверяем GitHub Releases…':s.releaseText;
  id('desktopNote').textContent=s.desktopNote;
  id('progress').hidden=!s.testing;
@@ -79,8 +105,9 @@ function render(f){
   const value=(s[k]||'').replace(/^[^·:]*[·:]\s*/,'')||'—';
   id(k).textContent=value;id(k).classList.toggle('on',/\d+ мс/.test(value));
  }
- const enabled={power:s.canPower,probe:s.canProbe,quick:s.canQuick,telegram:s.canTelegram,'open-telegram':s.canTelegramOpen,'update-flowseal':s.canUpdateEngine,copy:true,folder:!f.fixture,shortcut:!f.fixture,'release-check':!s.releaseBusy&&!f.fixture,'release-open':!!s.releaseTag&&!f.fixture,'release-hide':true};
+ const enabled={power:s.canPower,probe:s.probing||s.canProbe,quick:s.canQuick,telegram:s.canTelegram,'open-telegram':s.canTelegramOpen,'update-flowseal':s.canUpdateEngine,copy:true,folder:!f.fixture,shortcut:!f.fixture,'release-check':!s.releaseBusy&&!f.fixture,'release-open':!!s.releaseTag&&!f.fixture,'release-hide':true};
  all('[data-op]').forEach(b=>b.disabled=!enabled[b.dataset.op]);
+ all('[data-op="probe"]').forEach((b,i)=>b.textContent=s.probing?'Отменить':i?'Проверить HTTPS':'Проверить');
  id('open').hidden=!s.proxyReady;
  for(const [k,op,text,can] of [['search','search','Автоподбор',s.canSearch],['full','full','Полная проверка',s.canFull]]){
   id(k).textContent=s.testing?'Отменить':text;
