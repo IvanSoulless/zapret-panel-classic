@@ -1,7 +1,7 @@
 'use strict';
 const $=s=>document.querySelector(s), all=s=>Array.from(document.querySelectorAll(s)), id=k=>document.getElementById(k);
 const bridge=window.chrome.webview, send=(op,value)=>bridge.postMessage(JSON.stringify({op,value}));
-const names=['Zapret','Диагностика','Журнал','Настройки'];
+const names=['FlowLink','Диагностика','Журнал','Настройки'];
 const symbols=['M14 2 4 14h7l-1 8 10-12h-7z','M2 12h5l3-8 4 16 3-8h5','M5 3h14v18H5z M9 8h6M9 12h6M9 16h4','M3 6h4m4 0h10M3 18h10m4 0h4M7 4h4v4H7zM13 16h4v4h-4z'];
 function change(i){
  all('nav button').forEach((b,j)=>b.setAttribute('aria-current',String(i===j)));
@@ -34,6 +34,7 @@ function rows(){
  if(!current)return;
  const mode=id('sort').value;
  const sorted=[...current.items].sort((a,b)=>{
+  if(mode==='best'&&current.recommended){const ar=a.name===current.recommended,br=b.name===current.recommended;if(ar!==br)return ar?-1:1;}
   const x=rank(a),y=rank(b);
   if(mode==='order')return a.id-b.id;
   return (mode==='speed'?x.ms-y.ms||y.ok-x.ok:y.ok-x.ok||x.ms-y.ms)||a.id-b.id;
@@ -82,9 +83,9 @@ function render(f){
  id('baseTime').textContent=s.directTime||'Нет замера';
  id('baseD').textContent=short(s.baseD);id('baseY').textContent=short(s.baseY);
  id('banner').hidden=!s.showRelease;
- id('bannerTitle').textContent='Доступна Classic '+s.releaseTag;
+ id('bannerTitle').textContent='Доступна FlowLink '+s.releaseTag;
  id('releasePage').hidden=!s.releaseTag||s.showRelease;
- id('dnsMode').textContent=(s.controlDns||'').includes('только панель')?'Резервный DNS · только в панели':'';
+ id('dnsMode').textContent=(s.controlDns||'').includes('только панель')?'Google Public DNS · только в панели':'';
  id('sysDns').textContent=s.systemDns||'Не проверено';
  id('altDns').textContent=s.controlDns||'Не использован';
  id('releaseResult').textContent=s.releaseBusy?'Проверяем GitHub Releases…':s.releaseText;

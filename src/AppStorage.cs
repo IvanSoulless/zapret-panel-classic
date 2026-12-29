@@ -13,7 +13,7 @@ internal static class AppStorage {
    if(String.IsNullOrEmpty(local))throw new IOException("Нет локальной папки данных.");
    var root=Path.Combine(local,Name);
    if(Directory.Exists(root)&&(File.GetAttributes(root)&FileAttributes.ReparsePoint)!=0)
-    throw new IOException("Папка данных Classic перенаправлена.");
+    throw new IOException("Папка данных FlowLink перенаправлена.");
    return root;
   }
  }

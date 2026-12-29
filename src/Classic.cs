@@ -12,7 +12,7 @@ internal sealed class ReleaseInfo {
  internal const string Project="IvanSoulless/zapret-panel-classic";
  internal const string Unavailable="Репозиторий или релиз недоступен (404)";
  internal const string Missing="Стабильных релизов пока нет";
- internal const string Failed="Не удалось проверить версию Classic";
+ internal const string Failed="Не удалось проверить версию FlowLink";
  internal string Tag="",Text;
  internal ReleaseInfo(string text){Text=text;}
  internal static Version Stable(string tag){
@@ -32,7 +32,7 @@ internal sealed class ReleaseInfo {
     if(latest==null||v>latest){latest=v;tag=name;}
    }
    if(latest==null)return new ReleaseInfo(invalid?"Неизвестный формат версии":items.Length>=30?"Среди последних релизов нет стабильного":Missing);
-   if(latest>current||(isTest&&latest==current))return new ReleaseInfo("Доступна Classic "+latest){Tag=tag};
+   if(latest>current||(isTest&&latest==current))return new ReleaseInfo("Доступна FlowLink "+latest){Tag=tag};
    return new ReleaseInfo(invalid?"Есть релизы с неизвестным номером":"Установлена актуальная версия");
   }catch{return new ReleaseInfo(Failed);}
  }
@@ -40,13 +40,13 @@ internal sealed class ReleaseInfo {
  internal static ReleaseInfo Fetch(){
   try{
    var req=(HttpWebRequest)WebRequest.Create("https://api.github.com/repos/"+Project+"/releases?per_page=30");
-   req.UserAgent="ZapretPanelClassic/1.1.1";req.Timeout=9000;req.ReadWriteTimeout=9000;req.AllowAutoRedirect=false;
+   req.UserAgent="FlowLink/1.1.3";req.Timeout=9000;req.ReadWriteTimeout=9000;req.AllowAutoRedirect=false;
    using(var r=(HttpWebResponse)req.GetResponse()){
     if(r.StatusCode!=HttpStatusCode.OK)return new ReleaseInfo(Failed);
     using(var reader=new StreamReader(r.GetResponseStream())){
      var buf=new char[2097153];int n=reader.ReadBlock(buf,0,buf.Length);
      if(n==buf.Length)return new ReleaseInfo(Failed);
-     return Parse(new string(buf,0,n),new Version(typeof(ReleaseInfo).Assembly.GetName().Version.ToString(3)),true);
+     return Parse(new string(buf,0,n),new Version(typeof(ReleaseInfo).Assembly.GetName().Version.ToString(3)),false);
     }
    }
   }catch(WebException e){
@@ -73,7 +73,7 @@ sealed partial class PanelApp {
    if(rows.Length>=2){long.TryParse(rows[0],out checkedTicks);shownTag=rows[1];}
    if(rows.Length>=3&&ReleaseInfo.Stable(rows[2])!=null){
     var cached=ReleaseInfo.Stable(rows[2]);
-    if(cached>=new Version(typeof(PanelApp).Assembly.GetName().Version.ToString(3))){
+    if(cached>new Version(typeof(PanelApp).Assembly.GetName().Version.ToString(3))){
      release=new ReleaseInfo("Последняя найденная версия "+cached){Tag=rows[2]};
     }
    }
@@ -108,7 +108,7 @@ sealed partial class PanelApp {
    if(action=="folder"){Process.Start(new ProcessStartInfo(folder){UseShellExecute=true});return;}
    var desktop=Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
    if(String.IsNullOrEmpty(desktop))throw new IOException();
-   var path=Path.Combine(desktop,"Zapret Panel Classic DNS Preview 7.lnk");
+   var path=Path.Combine(desktop,"FlowLink.lnk");
    if(File.Exists(path)){desktopNote="Ярлык уже существует";return;}
    dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell",true));
    dynamic shortcut=shell.CreateShortcut(path);

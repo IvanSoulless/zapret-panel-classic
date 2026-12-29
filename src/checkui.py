@@ -61,17 +61,17 @@ with sync_playwright() as w:
    for j in (1,2,3,0):
     p.locator('nav button').nth(j).click()
     assert p.evaluate("document.querySelector('main').scrollWidth<=document.querySelector('main').clientWidth"),(j,width)
-    assert p.locator('nav button span').all_text_contents()==['Zapret','Диагностика','Журнал','Настройки']
+    assert p.locator('nav button span').all_text_contents()==['FlowLink','Диагностика','Журнал','Настройки']
   p.set_viewport_size({'width':944,'height':622})
   if t==2:
-   z.update(showRelease=True,releaseText="Доступна Classic 1.2.1",releaseTag="v1.2.1")
+   z.update(showRelease=True,releaseText="Доступна FlowLink 1.2.1",releaseTag="v1.2.1")
    p.evaluate('x=>frame(x)',f)
    p.locator('nav button').nth(3).click()
    p.set_viewport_size({'width':944,'height':760})
    p.wait_for_timeout(260);p.screenshot(path=str(d/'Preview'/'Settings.png'))
    p.set_viewport_size({'width':944,'height':622})
   f['fixture']=False
-  z.update(showRelease=True,releaseText="Доступна Classic 1.2.1",releaseTag="v1.2.1",online=True)
+  z.update(showRelease=True,releaseText="Доступна FlowLink 1.2.1",releaseTag="v1.2.1",online=True)
   p.evaluate('x=>frame(x)',f)
   p.click('[data-op=release-hide]');assert p.evaluate('calls.at(-1).op')=='panel:release-hide'
   z.update(showRelease=False)
@@ -143,7 +143,7 @@ with sync_playwright() as w:
   z.update(repairEnabled=False,repairAdapter='',repairText='Выключено',repairBackup=False)
   p.evaluate('x=>frame(x)',f)
   assert not p.is_checked('#repairToggle') and not p.is_visible('#restoreDns')
-  z.update(releaseTag='v1.2.1',releaseText='Доступна Classic 1.2.1')
+  z.update(releaseTag='v1.2.1',releaseText='Доступна FlowLink 1.2.1')
   p.evaluate('x=>frame(x)',f)
   for action in ('release-check' ,'release-open','folder','shortcut'):
    p.locator('section [data-op="'+action+'"]').click()
@@ -152,6 +152,27 @@ with sync_playwright() as w:
   z.update(showRelease=False,online=False,testing=True,canStop=True,canPower=True,primary="Отменить",total=4,completed=2,scanStep="ALT4")
   p.evaluate("x=>frame(x)",f);p.click('#search');assert p.evaluate('calls.at(-1).op')=='panel:stop'
   p.select_option('#theme',index=3-t);assert p.evaluate("calls.at(-1).op")=='theme'
+  # Universal auto-selection: no extra checkbox, truthful Google HTTPS and partial results.
+  p.locator('nav button').first.click()
+  f['fixture']=True;f['themeMode']=t;f['theme']='light' if t==1 else 'dark'
+  z.update(testing=False,online=False,canPower=True,canSearch=True,canPick=True,
+   recommended='ALT4',selected=2,headline='Найден ALT4',
+   subtitle='Оба HTTPS-адреса ответили дважды. Профиль пока выключен.',
+   primary='Включить ALT4',controlDns='Адрес получен · только панель',
+   measureSource='Профиль · ALT4',discord='Discord · 30 мс',
+   youtube='YouTube · 48 мс',status='Оба сервиса подтверждены дважды. Выбран лучший профиль по задержке.')
+  for row in z['items']:
+   if row['name']=='ALT4':row.update(discord='ОК · 30 мс',youtube='ОК · 48 мс',result='Рекомендован · 2 из 2')
+  p.evaluate('x=>frame(x)',f)
+  assert p.locator('#overview input[type=checkbox]').count()==1
+  assert p.locator('#power').inner_text()=='Включить ALT4'
+  assert p.locator('#youtube').inner_text()=='48 мс' and 'Google Public DNS' in p.locator('#dnsMode').inner_text()
+  p.mouse.move(0,0);p.wait_for_timeout(260)
+  p.screenshot(path=str(d/'Preview'/('Recommended-Light.png' if t==1 else 'Recommended-Dark.png')))
+  z.update(subtitle='Discord подтверждён дважды. YouTube панелью не подтверждён; проверь в браузере. Профиль пока выключен.',
+   youtube='YouTube · Тайм-аут',status='Discord подтверждён дважды; YouTube не проверен панелью — проверь в браузере.')
+  p.evaluate('x=>frame(x)',f)
+  assert p.locator('#youtube').inner_text()=='Тайм-аут' and not p.locator('#youtube').evaluate("(node)=>node.classList.contains('on')")
  assert not errors,errors
  print('UI PASS')
  b.close()

@@ -12,7 +12,10 @@ class TestRun:IDisposable {
  public static TestRun Open(){if(Active)throw new Exception("overlap");Active=true;Count++;return new TestRun();}
  public void Dispose(){Active=false;}
  internal static string DnsResult,Control=DiagnosticDns.None;
- internal static int Checks,Discord,YouTube;
+ internal static int Checks,Discord,YouTube,GoogleLookups,GoogleMeasurements;
+ internal static string GoogleOverride;
+ internal static Task<string> GoogleLookup(CancellationToken t){GoogleLookups++;t.ThrowIfCancellationRequested();return Task.FromResult(Control);}
+ internal static Task<string> Measure(CancellationToken t){GoogleMeasurements++;if(GoogleOverride!=null){var value=GoogleOverride;GoogleOverride=null;YouTube++;return Task.FromResult(value);}return Request(YouTubeDns.Url,t);}
  internal static Action CancelLookup;
  static string[] current;
  internal static Task<string> Lookup(CancellationToken token){
@@ -58,6 +61,27 @@ sealed partial class PanelApp {
   Assert(ReleaseInfo.Stable("v1.2.1/other")==null,"tag");
   Assert(!ReleaseInfo.Due(TimeSpan.TicksPerDay,1)&&ReleaseInfo.Due(TimeSpan.TicksPerDay,0),"throttle");
   Console.WriteLine("PASS releases");
+  var proxyFolder=Path.Combine(Path.GetTempPath(),"flowlink-proxy-"+Guid.NewGuid().ToString("N"));
+  Directory.CreateDirectory(proxyFolder);
+  try{
+   byte[] bytes=new byte[]{11,22,33,44};
+   string sha;using(var h=System.Security.Cryptography.SHA256.Create())sha="sha256:"+BitConverter.ToString(h.ComputeHash(bytes)).Replace("-","");
+   string path=Path.Combine(proxyFolder,"proxy.exe");int fetched=0;
+   TelegramApp.InstallVerified(path,sha,bytes.Length,stage=>{fetched++;File.WriteAllBytes(stage,bytes);});
+   Assert(File.Exists(path)&&fetched==1,"download into expected folder");
+   TelegramApp.InstallVerified(path,sha,bytes.Length,stage=>{throw new Exception("unexpected download");});
+   string corrupt=Path.Combine(proxyFolder,"corrupt.exe");
+   try{TelegramApp.InstallVerified(corrupt,sha,bytes.Length,stage=>File.WriteAllBytes(stage,new byte[]{1,2,3,4}));throw new Exception("corrupt accepted");}
+   catch(InvalidDataException){}
+   Assert(!File.Exists(corrupt)&&Directory.GetFiles(proxyFolder,"*.part").Length==0,"corrupt not installed");
+   File.WriteAllBytes(corrupt,new byte[]{1,2,3,4});
+   try{TelegramApp.InstallVerified(corrupt,sha,bytes.Length,stage=>{throw new Exception("unexpected overwrite");});throw new Exception("corrupt reused");}
+   catch(InvalidDataException){}
+   Assert(File.ReadAllBytes(corrupt)[0]==1,"existing file preserved");
+   Assert(TelegramApp.ReleaseUriAllowed(new Uri("https://github.com/Flowseal/tg-ws-proxy"))&&TelegramApp.ReleaseUriAllowed(new Uri("https://release-assets.githubusercontent.com/file"))&&!TelegramApp.ReleaseUriAllowed(new Uri("http://github.com/"))&&!TelegramApp.ReleaseUriAllowed(new Uri("https://evil.example/")),"redirect allowlist");
+  }finally{Directory.Delete(proxyFolder,true);}
+  Console.WriteLine("PASS Telegram download staging, reuse, hash rejection, safe redirects");
+
   MemoryDns.Test();
   LinkCases.Run();
   var dir=Path.Combine(Path.GetTempPath(),"Classic-fixture-"+Guid.NewGuid().ToString("N"));
@@ -69,52 +93,76 @@ sealed partial class PanelApp {
    var ok=new[]{"HTTP 200 | 30","HTTP 204 | 40"};
    var bad=new[]{"Тайм-аут","HTTP 403"};
    var q=TestRun.Queue;
-   q.Enqueue(ok);f.Scan(true).GetAwaiter().GetResult();
-   Assert(TestRun.Count==0&&Preferred()==p&&f.showDirect,"baseline preserves");
-   q.Enqueue(bad);q.Enqueue(ok);q.Enqueue(bad);q.Enqueue(ok);q.Enqueue(ok);
+   Assert(RecoveryChoice(p,null,false)==p&&RecoveryChoice(p,"partial",true)==p&&RecoveryChoice(p,"verified",false)=="verified","recovery never starts partial, restores previous");
+   Assert(FailureMask(new[]{ok[0],"HTTP 403"})==0&&FailureMask(new[]{bad[0],"HTTP 403"})==1,"monitoring ignores YouTube-only failure");
+   q.Enqueue(ok);q.Enqueue(ok);q.Enqueue(ok);q.Enqueue(bad);q.Enqueue(bad);f.Scan(true).GetAwaiter().GetResult();
+   Assert(TestRun.Count==3&&Preferred()==p&&f.recommendation==p&&f.status.Text.Contains("не доказана")&&q.Count==0,"healthy baseline explicit comparison");
+   TestRun.Count=0;
+   var fastPair=new[]{"HTTP 200 | 12","HTTP 204 | 15"};
+   q.Enqueue(bad);q.Enqueue(ok);q.Enqueue(ok);q.Enqueue(fastPair);q.Enqueue(fastPair);q.Enqueue(bad);
    f.Scan(true).GetAwaiter().GetResult();
-   Console.WriteLine("count "+TestRun.Count+" q "+q.Count+" rec "+f.recommendation+" status "+f.status.Text);
-   Assert(TestRun.Count==2&&!TestRun.Active&&q.Count==0&&!f.showDirect&&f.recommendation=="general (ALT2).bat","repeat");
-   Assert(f.discordChip.Text.Contains("30 мс")&&f.measureTime!=""&&f.measureSource.Contains("ALT2"),"profile context");
+   Assert(TestRun.Count==3&&!TestRun.Active&&q.Count==0&&!f.showDirect&&f.recommendation=="general (ALT2).bat"&&f.completed==3&&Preferred()==p,"later faster wins; no implicit persistence");
+   Assert(f.discordChip.Text.Contains("12 мс")&&f.measureTime!=""&&f.measureSource.Contains("ALT2"),"profile context");
    var chosen=Preferred();
    q.Enqueue(ok);q.Enqueue(bad);q.Enqueue(ok);q.Enqueue(bad);
    f.Scan(true,true).GetAwaiter().GetResult();
-   Assert(f.completed==3&&TestRun.Count==5&&!TestRun.Active&&Preferred()==chosen&&q.Count==0,"compare");
+   Assert(f.completed==3&&TestRun.Count==6&&!TestRun.Active&&Preferred()==chosen&&q.Count==0&&f.recommendation==null,"compare");
    q.Enqueue(bad);q.Enqueue(bad);q.Enqueue(bad);q.Enqueue(bad);f.Scan(true).GetAwaiter().GetResult();
    Assert(f.recommendation==null&&Preferred()==chosen&&f.completed==3,"none");
    Assert(!f.discordChip.Text.Contains("мс")&&f.discordChip.Text.Contains("Тайм-аут"),"failure");
    var report=f.BuildReport();Assert(!report.Contains("ALT")&&!report.Contains(dir)&&Anonymous(@"C:\private\secret")=="Ошибка","privacy");
    q.Enqueue(bad);TestRun.Cancel=()=>f.cancel.Cancel();f.Scan(true,true).GetAwaiter().GetResult();
-   Assert(!TestRun.Active&&TestRun.Count==9&&!f.working&&f.cancel==null&&f.status.Text.Contains("остановлена"),"cancel");
+   Assert(!TestRun.Active&&TestRun.Count==10&&!f.working&&f.cancel==null&&f.status.Text.Contains("остановлена"),"cancel");
    TestRun.Cancel=null;
    TestRun.DnsResult=YouTubeDns.Missing;
    TestRun.Checks=TestRun.Discord=TestRun.YouTube=0;
    q.Enqueue(ok);f.ProbeWithoutZapret().GetAwaiter().GetResult();
    Assert(f.youtubeChip.Text.Contains(YouTubeDns.Missing)&&f.discordChip.Text.Contains("30 мс")&&f.BuildReport().Contains(YouTubeDns.Missing),"single negative");
    Assert(TestRun.Discord==1&&TestRun.YouTube==0,"single request counts");
+   var slowD=new[]{"HTTP 200 | 45","HTTP 403"};
+   var fastD=new[]{"HTTP 200 | 8","Тайм-аут"};
+   // DNS preflight cannot resolve YouTube: select repeated Discord but never mark YouTube successful.
+   q.Enqueue(bad);q.Enqueue(slowD);q.Enqueue(slowD);q.Enqueue(fastD);q.Enqueue(fastD);q.Enqueue(bad);
+   f.Scan(true).GetAwaiter().GetResult();
+   Assert(f.recommendation=="general (ALT2).bat"&&f.recommendationBrowserOnly&&f.completed==3&&f.youtubeChip.Text.Contains(YouTubeDns.Missing)&&Preferred()==chosen&&!TestRun.Active,"automatic best confirmed Discord");
+   TestRun.DnsResult=null;TestRun.Control="8.8.4.4";
+   TestRun.GoogleLookups=TestRun.GoogleMeasurements=0;TestRun.GoogleOverride="HTTP 204 | 13";
+   q.Enqueue(bad);q.Enqueue(fastD);q.Enqueue(fastD);q.Enqueue(ok);q.Enqueue(ok);q.Enqueue(fastPair);q.Enqueue(bad);
+   f.Scan(true).GetAwaiter().GetResult();
+   Assert(f.recommendation=="general (ALT2).bat"&&!f.recommendationBrowserOnly&&q.Count==0&&TestRun.GoogleLookups==1&&TestRun.GoogleMeasurements==7,"full verification outranks Discord and failed repeat; one fixed Google route");
+   TestRun.DnsResult=YouTubeDns.Missing;TestRun.Control=DiagnosticDns.None;
    for(int i=4;i<=24;i++)File.WriteAllText(Path.Combine(dir,"general (ALT"+i+").bat"),"");
    f.Populate();
    foreach(int mode in new[]{0,1,2}){
     TestRun.Checks=TestRun.Discord=TestRun.YouTube=0;
-    for(int i=0;i<25;i++)q.Enqueue(ok);
+    int expected=mode==0?49:25;for(int i=0;i<expected;i++)q.Enqueue(ok);
     f.Scan(mode!=2,mode==1).GetAwaiter().GetResult();
-    Assert(f.completed==24&&TestRun.Checks==1&&TestRun.Discord==25&&TestRun.YouTube==0,"24 profiles, single lookup, no YouTube HTTPS");
-    Assert(!TestRun.Active&&f.recommendation==null&&Preferred()==chosen,"no partial selection");
-    for(int i=0;i<24;i++)Assert(Cell(f.grid.Rows[i],2)==YouTubeDns.Missing&&Convert.ToString(f.grid.Rows[i].Cells[3].Value)=="1 из 2","per row");
+    Assert(f.completed==24&&TestRun.Checks==1&&TestRun.Discord==expected&&TestRun.YouTube==0,"24 profiles, single lookup, no YouTube HTTPS");
+    Assert(!TestRun.Active&&Preferred()==chosen&&(mode==0?f.recommendationBrowserOnly&&f.recommendation!=null:f.recommendation==null),"partial selection only for explicit auto search");
+    for(int i=0;i<24;i++)Assert(Cell(f.grid.Rows[i],2)==YouTubeDns.Missing&&(Convert.ToString(f.grid.Rows[i].Cells[3].Value)=="1 из 2"||(mode==0&&Convert.ToString(f.grid.Rows[i].Cells[3].Value)=="Рекомендован · Discord")),"per row");
     var text=f.BuildReport();
     Assert(text.Contains(YouTubeDns.Missing)&&!text.Contains("ALT")&&!text.Contains(dir)&&!text.Contains("youtube.com")&&!text.Contains("127.0.0.1"),"private DNS report");
    }
-   TestRun.DnsResult=null;q.Enqueue(ok);f.Scan(true).GetAwaiter().GetResult();
-   Assert(f.completed==0&&TestRun.YouTube==1&&TestRun.Checks==2&&f.youtubeChip.Text.Contains("40 мс"),"next pass recovers");
+   TestRun.DnsResult=null;q.Enqueue(ok);f.ProbeWithoutZapret().GetAwaiter().GetResult();
+   Assert(TestRun.YouTube==1&&TestRun.Checks==2&&f.youtubeChip.Text.Contains("40 мс"),"next pass recovers");
    var response=@"{""Status"":0,""Question"":[{""type"":1,""name"":""www.youtube.com.""}],""Answer"":[{""type"":1,""name"":""www.youtube.com."",""data"":""8.8.4.4""}]}";
    Assert(DiagnosticDns.Parse(response)=="8.8.4.4"&&DiagnosticDns.Parse(response.Replace("8.8.4.4","127.0.0.1"))==DiagnosticDns.None,"public records only");
    Assert(DiagnosticDns.Status("HTTP/1.1 204 No Content\r\n\r\n",33)=="HTTP 204 | 33"&&DiagnosticDns.Status("HTTP/1.1 403 Forbidden\r\n\r\n",22)=="HTTP 403","real response required");
+   Assert(DiagnosticDns.ValidMeasureAddress("8.8.4.4")&&!DiagnosticDns.ValidMeasureAddress("127.0.0.1")&&!DiagnosticDns.ValidMeasureAddress("10.0.0.1")&&!DiagnosticDns.ValidMeasureAddress("8.8.4.4 --insecure")&&!DiagnosticDns.ValidMeasureAddress("0x08080404")&&!DiagnosticDns.ValidMeasureAddress("::ffff:8.8.4.4"),"curl canonical public IPv4 only");
+   var args=DiagnosticDns.CurlArguments("8.8.4.4",2600);
+   Assert(args.StartsWith("-q ")&&args.Contains("--http1.1")&&args.Contains("--noproxy \"*\"")&&args.Contains("--resolve www.youtube.com:443:8.8.4.4")&&args.Contains("--max-time 2.6")&&args.EndsWith(YouTubeDns.Url)&&!args.Contains("--insecure")&&!args.Contains("--ssl-no-revoke"),"curl fixed direct TLS args");
+   try{DiagnosticDns.CurlArguments("8.8.4.4 --insecure",2600);throw new Exception("malformed address");}catch(ArgumentException){}
+   Assert(DiagnosticDns.CurlResult("204|0.212451",0,2000,false)=="HTTP 204 | 212"&&DiagnosticDns.CurlResult("204|0.255901",0,2000,false)=="HTTP 204 | 256"&&DiagnosticDns.CurlResult("403|0.22",0,2000,false)=="HTTP 403","curl valid status and latency");
+   Assert(DiagnosticDns.CurlResult("204|0.212",35,2000,false)=="Сбой HTTPS"&&DiagnosticDns.CurlResult("204|0.212",28,2000,false)=="Тайм-аут"&&DiagnosticDns.CurlResult("204|0.212",0,2000,true)=="Тайм-аут","curl exit and timeout");
+   foreach(var broken in new[]{"204|NaN","204|Infinity","204|-0.1","204|9.0","204|0,212","204|0.2\n404|0.1","204|0.2 junk","000|0.1","204|"})Assert(!DiagnosticDns.CurlResult(broken,0,2000,false).StartsWith("HTTP 204"),"curl rejects malformed output");
+   var cancelCurl=new CancellationTokenSource();cancelCurl.Cancel();try{DiagnosticDns.Measure("8.8.4.4",cancelCurl.Token,2000);throw new Exception("cancel not observed");}catch(OperationCanceledException){}finally{cancelCurl.Dispose();}
+   Console.WriteLine("PASS native curl fixed route, output parsing, timeout, cancelled preflight, malformed IPv4");
    TestRun.Control="8.8.4.4";TestRun.DnsResult=YouTubeDns.Missing;
    q.Enqueue(ok);f.ProbeWithoutZapret().GetAwaiter().GetResult();
    Assert(f.youtubeChip.Text.Contains("40 мс")&&f.BuildReport().Contains("только панель")&&!f.BuildReport().Contains(TestRun.Control),"fallback success, private");
    q.Enqueue(new[]{ok[0],"Сбой HTTPS"});f.ProbeWithoutZapret().GetAwaiter().GetResult();
    Assert(!f.youtubeChip.Text.Contains("мс")&&f.youtubeChip.Text.Contains("Сбой HTTPS"),"DNS alone is not HTTPS");
-   q.Enqueue(ok);f.Scan(true).GetAwaiter().GetResult();Assert(f.completed==0&&f.recommendation==null,"healthy fallback");
+   q.Enqueue(ok);for(int i=0;i<24;i++)q.Enqueue(bad);f.Scan(true).GetAwaiter().GetResult();Assert(f.completed==24&&f.recommendation==null&&f.status.Text.Contains("оба сервиса доступны"),"healthy fallback still compares");
    TestRun.Checks=TestRun.YouTube=0;
    for(int i=0;i<25;i++)q.Enqueue(ok);
    f.Scan(true,true).GetAwaiter().GetResult();
@@ -125,8 +173,8 @@ sealed partial class PanelApp {
     TestRun.DnsResult=reason;q.Enqueue(ok);f.ProbeWithoutZapret().GetAwaiter().GetResult();
     Assert(f.youtubeChip.Text.Contains(reason)&&!f.youtubeChip.Text.Contains(YouTubeDns.Missing),"uncertain");
    }
-   TestRun.DnsResult=YouTubeDns.Temporary;q.Enqueue(ok);q.Enqueue(ok);q.Enqueue(ok);
-   f.Scan(true).GetAwaiter().GetResult();Assert(f.completed==1&&f.recommendation!=null&&q.Count==0,"transient DNS retried by ordinary HTTPS");
+   TestRun.DnsResult=YouTubeDns.Temporary;q.Enqueue(ok);q.Enqueue(ok);q.Enqueue(ok);for(int i=0;i<23;i++)q.Enqueue(bad);
+   f.Scan(true).GetAwaiter().GetResult();Assert(f.completed==24&&f.recommendation!=null&&q.Count==0,"transient DNS retried by ordinary HTTPS");
    TestRun.DnsResult=null;
    foreach(var result in new[]{"Нет связи","Тайм-аут","HTTP 403"}){
     q.Enqueue(new[]{ok[0],result});f.ProbeWithoutZapret().GetAwaiter().GetResult();

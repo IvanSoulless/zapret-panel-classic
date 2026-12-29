@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>FlowLink — interconnected flows</title>
+  <rect x="8" y="8" width="240" height="240" rx="60" fill="#292947"/>
+  <rect x="9.5" y="9.5" width="237" height="237" rx="58.5" fill="none" stroke="#454551" stroke-width="3"/>
+  <path d="M99 136 L139 96 C153 82 175 82 189 96 C203 110 203 132 189 146 L162 173" fill="none" stroke="#B2B6FF" stroke-width="25" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M157 120 L117 160 C103 174 81 174 67 160 C53 146 53 124 67 110 L94 83" fill="none" stroke="#F4F4FA" stroke-width="25" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

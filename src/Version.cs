@@ -1,6 +1,6 @@
 using System.Reflection;
-[assembly: AssemblyTitle("Zapret Panel Classic")]
-[assembly: AssemblyProduct("Zapret Panel Classic")]
-[assembly: AssemblyVersion("1.1.1.0")]
-[assembly: AssemblyFileVersion("1.1.1.0")]
-[assembly: AssemblyInformationalVersion("1.1.1-test.7")]
+[assembly: AssemblyTitle("FlowLink")]
+[assembly: AssemblyProduct("FlowLink")]
+[assembly: AssemblyVersion("1.1.3.0")]
+[assembly: AssemblyFileVersion("1.1.3.0")]
+[assembly: AssemblyInformationalVersion("1.1.3")]

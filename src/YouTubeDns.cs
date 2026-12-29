@@ -142,8 +142,83 @@ internal static class DiagnosticDns {
    finally{limit.Cancel();}
   }
  }
- // SNI, certificate identity and Host stay bound to the original HTTPS name.
- internal static async Task<string> Measure(string address,CancellationToken t,int timeout){
+ // Fixed target; a DoH result cannot inject command arguments or target a private address.
+ internal static bool ValidMeasureAddress(string address){
+  System.Net.IPAddress ip;
+  return address!=null&&System.Net.IPAddress.TryParse(address,out ip)&&ip.ToString()==address&&
+   ip.AddressFamily==System.Net.Sockets.AddressFamily.InterNetwork&&Public4(ip.GetAddressBytes());
+ }
+ internal static string CurlResult(string output,int exitCode,int timeout,bool elapsedLimit){
+  if(elapsedLimit||exitCode==28)return "Тайм-аут";
+  if(exitCode!=0||String.IsNullOrEmpty(output)||output.Length>64)return "Сбой HTTPS";
+  var m=System.Text.RegularExpressions.Regex.Match(output.Trim(),@"\A([1-5][0-9]{2})\|([0-9]+(?:\.[0-9]{1,9})?)\z");
+  decimal seconds;
+  if(!m.Success||!Decimal.TryParse(m.Groups[2].Value,System.Globalization.NumberStyles.AllowDecimalPoint,
+   System.Globalization.CultureInfo.InvariantCulture,out seconds)||seconds<0||seconds>(decimal)timeout/1000m)return "Сбой HTTPS";
+  var status=m.Groups[1].Value;
+  return "HTTP "+status+(status=="204"?" | "+Decimal.Round(seconds*1000m,0,MidpointRounding.AwayFromZero).ToString(System.Globalization.CultureInfo.InvariantCulture):"");
+ }
+ internal static string CurlArguments(string address,int timeout){
+  if(!ValidMeasureAddress(address)||timeout<=0||timeout>30000)throw new ArgumentException("Недопустимый адрес или время проверки.");
+  string seconds=((decimal)timeout/1000m).ToString("0.###",System.Globalization.CultureInfo.InvariantCulture);
+  // -q must be first: ignore ~/.curlrc. No redirect, no proxy, no certificate bypass.
+  return "-q --silent --http1.1 --noproxy \"*\" --proto \"=https\" --max-time "+seconds+
+   " --connect-timeout "+seconds+" --resolve "+Target.Host+":443:"+address+
+   " --output NUL --write-out \"%{http_code}|%{time_total}\" "+Target.AbsoluteUri;
+ }
+ static void StopOwnCurl(System.Diagnostics.Process p){
+  try{if(!p.HasExited){p.Kill();p.WaitForExit(250);}}catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}
+ }
+ static string CurlMeasure(string exe,string address,CancellationToken t,int timeout){
+  t.ThrowIfCancellationRequested();
+  var clock=System.Diagnostics.Stopwatch.StartNew();
+  using(var p=new System.Diagnostics.Process()){
+   bool started=false;
+   try{
+    p.StartInfo=new System.Diagnostics.ProcessStartInfo(exe,CurlArguments(address,timeout)){
+     UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,
+     WorkingDirectory=System.IO.Path.GetDirectoryName(exe)};
+    foreach(string key in new[]{"CURL_CA_BUNDLE","SSL_CERT_FILE","SSL_CERT_DIR","SSLKEYLOGFILE"})p.StartInfo.EnvironmentVariables.Remove(key);
+    p.ErrorDataReceived+=(sender,args)=>{};
+    t.ThrowIfCancellationRequested();
+    started=p.Start();
+    if(!started)return "Сбой HTTPS";
+    var output=p.StandardOutput.ReadToEndAsync();
+    p.BeginErrorReadLine();
+    for(;;){
+     t.ThrowIfCancellationRequested();
+     int remaining=timeout-(int)Math.Min(clock.ElapsedMilliseconds,Int32.MaxValue);
+     if(remaining<=0)return "Тайм-аут";
+     if(p.WaitForExit(Math.Min(40,remaining)))break;
+    }
+    t.ThrowIfCancellationRequested();
+    // No unbounded pipe wait: only curl's own short status line is expected.
+    int left=timeout-(int)Math.Min(clock.ElapsedMilliseconds,Int32.MaxValue);
+    if(left<=0)return "Тайм-аут";
+    using(var limit=CancellationTokenSource.CreateLinkedTokenSource(t)){
+     limit.CancelAfter(left);
+     try{output.Wait(limit.Token);}catch(OperationCanceledException){t.ThrowIfCancellationRequested();return "Тайм-аут";}
+    }
+    t.ThrowIfCancellationRequested();
+    return CurlResult(output.Result,p.ExitCode,timeout,clock.ElapsedMilliseconds>=timeout);
+   }catch(OperationCanceledException){throw;}
+   catch(Exception){t.ThrowIfCancellationRequested();return clock.ElapsedMilliseconds>=timeout?"Тайм-аут":"Сбой HTTPS";}
+   finally{if(started)StopOwnCurl(p);}
+  }
+ }
+ // Same route as the Windows command proven to work: native curl, direct HTTP/1.1.
+ // Keep SslStream only where the OS lacks curl.exe; failures are never retried via another proxy/client.
+ internal static Task<string> Measure(string address,CancellationToken t,int timeout){
+  t.ThrowIfCancellationRequested();
+  if(!ValidMeasureAddress(address)||timeout<=0||timeout>30000)return Task.FromResult("Сбой HTTPS");
+  string system=Environment.SystemDirectory;
+  if(!String.IsNullOrEmpty(system)&&System.IO.Path.IsPathRooted(system)){
+   string exe=System.IO.Path.Combine(system,"curl.exe");
+   if(System.IO.File.Exists(exe))return Task.Run(()=>CurlMeasure(exe,address,t,timeout),t);
+  }
+  return MeasureSsl(address,t,timeout);
+ }
+ internal static async Task<string> MeasureSsl(string address,CancellationToken t,int timeout){
   using(var client=new System.Net.Sockets.TcpClient(System.Net.Sockets.AddressFamily.InterNetwork))
   using(var limit=CancellationTokenSource.CreateLinkedTokenSource(t))
   using(limit.Token.Register(client.Close)){

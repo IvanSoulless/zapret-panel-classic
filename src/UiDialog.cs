@@ -14,7 +14,7 @@ internal static class UiDialog {
   var stroke=dark?Color.FromArgb(39,39,42):Color.FromArgb(217,220,232);
   var accent=dark?Color.FromArgb(165,180,252):Color.FromArgb(80,92,178);
   bool yes=kind==MessageBoxButtons.YesNo;
-  using(var f=new Form{Text="Zapret Panel",FormBorderStyle=FormBorderStyle.FixedDialog,StartPosition=FormStartPosition.CenterParent,
+  using(var f=new Form{Text="FlowLink",FormBorderStyle=FormBorderStyle.FixedDialog,StartPosition=FormStartPosition.CenterParent,
    ShowInTaskbar=false,ShowIcon=false,MinimizeBox=false,MaximizeBox=false,BackColor=bg,ForeColor=ink,
    AutoScaleDimensions=new SizeF(96,96),AutoScaleMode=AutoScaleMode.Dpi,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Font=new Font("Segoe UI",10)}){
    f.HandleCreated+=(s,e)=>{int enabled=dark?1:0;try{DwmSetWindowAttribute(f.Handle,20,ref enabled,4);}catch(DllNotFoundException){}catch(EntryPointNotFoundException){}};

@@ -104,9 +104,26 @@ static class Program {
   }
   using(var only=new PanelInstance(scope,ordinary?0:15000)){
    if(!only.IsOwner)return;
+   EmbeddedNotices.Export();
    var app=new PanelApp();
    app.BindInstance(only);Application.Run(app);
   }
+ }
+}
+static class EmbeddedNotices {
+ internal static void Export(){
+  try{
+   var dir=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"licenses");
+   Directory.CreateDirectory(dir);
+   if((File.GetAttributes(dir)&FileAttributes.ReparsePoint)!=0)return;
+   var asm=typeof(EmbeddedNotices).Assembly;
+   foreach(string name in asm.GetManifestResourceNames().Where(n=>n.StartsWith("FlowLink.License.",StringComparison.Ordinal))){
+    var file=Path.Combine(dir,name.Substring("FlowLink.License.".Length));
+    if(File.Exists(file))continue;
+    using(var src=asm.GetManifestResourceStream(name))
+    using(var dst=new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.None))src.CopyTo(dst);
+   }
+  }catch(IOException){}catch(UnauthorizedAccessException){}
  }
 }
 static class StartupBridge {
@@ -170,7 +187,7 @@ sealed class Engine {
    .FirstOrDefault(x=>File.Exists(x.Root+".verified") && Valid(x.Root));
  }
  internal static WebClient Client() {
-  var w=new LimitedWebClient(); w.Headers[HttpRequestHeader.UserAgent]="ZapretPanel/0.1";
+  var w=new LimitedWebClient(); w.Headers[HttpRequestHeader.UserAgent]="FlowLink/1.1.3";
   return w;
  }
  sealed class LimitedWebClient : WebClient {
@@ -285,22 +302,79 @@ static class TelegramApp {
  const string Hash="sha256:859575ced24c65fadfa189bef8c75611f3f0a149633e553320434625fa84d67a";
  const long Size=21843941;
  internal const int Port=1443;
- internal static string GetVerified() {
+ internal static string EnsureBundled() {
   var name=AssetName(Environment.GetEnvironmentVariable("PROCESSOR_ARCHITEW6432")??Environment.GetEnvironmentVariable("PROCESSOR_ARCHITECTURE"));
   if(name!="TgWsProxy_windows.exe")throw new InvalidOperationException("Требуется Windows x64.");
-  var bundled=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Telegram",name);
-  if(!Verify(bundled,Hash,Size))throw new InvalidDataException("Нужен официальный TgWsProxy_windows.exe v1.12.0 в папке Telegram. См. README.");
-  var dir=Path.Combine(Path.GetDirectoryName(Engine.Cache),"TelegramPanel",Version);
+  var folder=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Telegram");
+  var bundled=Path.Combine(folder,name);
+  var cached=Path.Combine(Path.GetDirectoryName(Engine.Cache),"TelegramPanel",Version,name);
+  InstallVerified(bundled,Hash,Size,stage=>{
+   if(Verify(cached,Hash,Size))File.Copy(cached,stage);
+   else DownloadOfficial(Repo+"/releases/download/"+Version+"/"+name,stage);
+  });
+  return bundled;
+ }
+ // Never execute or replace an unverified file. Failed transfers stay out of the final path.
+ internal static void InstallVerified(string dest,string hash,long size,Action<string> acquire) {
+  var dir=Path.GetDirectoryName(dest);
   Directory.CreateDirectory(dir);
-  var dest=Path.Combine(dir,name);
-  if(!File.Exists(dest)){
-   var stage=Path.Combine(dir,Guid.NewGuid().ToString("N")+".stage");
-   try{
-    File.Copy(bundled,stage);if(!Verify(stage,Hash,Size))throw new InvalidDataException("Не совпала контрольная сумма.");
-    File.Move(stage,dest);
-   }finally{if(File.Exists(stage))File.Delete(stage);}
+  if((File.GetAttributes(dir)&FileAttributes.ReparsePoint)!=0)throw new IOException("Папка Telegram перенаправлена.");
+  if(File.Exists(dest)){
+   if(!Verify(dest,hash,size))throw new InvalidDataException("Файл Telegram не прошёл проверку. Удалите неподходящий файл и повторите.");
+   return;
   }
-  if(!Verify(dest,Hash,Size))throw new InvalidDataException("Локальная копия не прошла проверку.");
+  var stage=Path.Combine(dir,Guid.NewGuid().ToString("N")+".part");
+  try{
+   acquire(stage);
+   if(!Verify(stage,hash,size))throw new InvalidDataException("Загруженный Telegram-прокси не прошёл проверку SHA-256.");
+   try{File.Move(stage,dest);}
+   catch(IOException){if(!Verify(dest,hash,size))throw;}
+   if(!Verify(dest,hash,size))throw new InvalidDataException("Файл Telegram не прошёл итоговую проверку.");
+  }finally{if(File.Exists(stage))File.Delete(stage);}
+ }
+ internal static bool ReleaseUriAllowed(Uri uri){
+  return uri!=null&&uri.IsAbsoluteUri&&uri.Scheme=="https"&&uri.IsDefaultPort&&String.IsNullOrEmpty(uri.UserInfo)&&
+   (uri.Host=="github.com"||uri.Host=="release-assets.githubusercontent.com"||uri.Host=="objects.githubusercontent.com");
+ }
+ static void DownloadOfficial(string url,string stage){
+  Uri uri=new Uri(url);
+  using(var deadline=new CancellationTokenSource(120000)){
+   for(int redirect=0;redirect<=4;redirect++){
+    if(!ReleaseUriAllowed(uri))throw new InvalidDataException("Недопустимый адрес загрузки Telegram.");
+    deadline.Token.ThrowIfCancellationRequested();
+    var req=(HttpWebRequest)WebRequest.Create(uri);
+    req.UserAgent="FlowLink/1.1.3";req.Timeout=15000;req.ReadWriteTimeout=15000;req.AllowAutoRedirect=false;
+    using(deadline.Token.Register(()=>req.Abort()))
+    using(var response=(HttpWebResponse)req.GetResponse()){
+     var code=(int)response.StatusCode;
+     if(code==301||code==302||code==303||code==307||code==308){
+      var location=response.Headers[HttpResponseHeader.Location];Uri next;
+      if(String.IsNullOrEmpty(location)||!Uri.TryCreate(uri,location,out next)||!ReleaseUriAllowed(next))
+       throw new InvalidDataException("Недопустимое перенаправление Telegram.");
+      uri=next;continue;
+     }
+     if(code!=200||response.ContentLength>=0&&response.ContentLength!=Size)throw new InvalidDataException("Размер файла Telegram не совпал.");
+     using(var src=response.GetResponseStream())
+     using(var dst=new FileStream(stage,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+      var bytes=new byte[65536];long total=0;int read;
+      while((read=src.Read(bytes,0,bytes.Length))>0){
+       deadline.Token.ThrowIfCancellationRequested();total+=read;
+       if(total>Size)throw new InvalidDataException("Файл Telegram превышает ожидаемый размер.");
+       dst.Write(bytes,0,read);
+      }
+      if(total!=Size)throw new InvalidDataException("Загрузка Telegram неполная.");
+     }
+     return;
+    }
+   }
+   throw new InvalidDataException("Слишком много перенаправлений Telegram.");
+  }
+ }
+ internal static string GetVerified() {
+  var bundled=EnsureBundled();
+  var dir=Path.Combine(Path.GetDirectoryName(Engine.Cache),"TelegramPanel",Version);
+  var dest=Path.Combine(dir,Path.GetFileName(bundled));
+  InstallVerified(dest,Hash,Size,stage=>File.Copy(bundled,stage));
   return dest;
  }
  internal static string Setup(string exe) {
@@ -331,7 +405,7 @@ static class TelegramApp {
   return Process.GetProcesses().Any(p=>{using(p){return p.ProcessName.StartsWith("TgWsProxy",StringComparison.OrdinalIgnoreCase);}});
  }
  static bool Verify(string f,string hash,long size) {
-  if(!File.Exists(f)||new FileInfo(f).Length!=size)return false;
+  if(!File.Exists(f)||(File.GetAttributes(f)&FileAttributes.ReparsePoint)!=0||new FileInfo(f).Length!=size)return false;
   using(var stream=File.OpenRead(f))using(var sha=SHA256.Create())
    return String.Equals("sha256:"+BitConverter.ToString(sha.ComputeHash(stream)).Replace("-",""),hash,StringComparison.OrdinalIgnoreCase);
  }
@@ -413,7 +487,7 @@ sealed partial class PanelApp : Form {
  readonly CheckBox autoSwitch=new CheckBox();
  readonly System.Windows.Forms.Timer monitor=new System.Windows.Forms.Timer();
  readonly FailureGate gate=new FailureGate();
- bool recovering, abortRecovery, telegramBusy, proxyReady;
+ bool recovering, abortRecovery, telegramBusy, telegramInstalling, proxyReady;
  Process proxyProcess; Job proxyJob; string proxyLink;
  readonly Label proxyTitle=new Label(), proxyNote=new Label();
  readonly Button connectTelegram=new QuietButton(), copyReport=new QuietButton();
@@ -448,7 +522,7 @@ sealed partial class PanelApp : Form {
   }
  }
  object PanelState(){
-  return new{kind="shell",theme=dark?"dark":"light",themeMode=theme.SelectedIndex,version=typeof(PanelApp).Assembly.GetName().Version.ToString(3)+"-test.7",fixture=preview,localBuild=true,
+  return new{kind="shell",theme=dark?"dark":"light",themeMode=theme.SelectedIndex,version=typeof(PanelApp).Assembly.GetName().Version.ToString(3),fixture=preview,localBuild=true,
    zapret=new{diagnosticOnly=DiagnosticOnly(),repairChoices=RepairChoices(),selectedId,repairText,repairAdapter,repairEnabled,repairBusy,repairBackup,systemDns,controlDns,releaseText=release.Text,releaseBusy,showRelease,releaseTag=release.Tag,desktopNote,
     measureTime,measureSource,directTime,baseD=Direct(directReadings,0),baseY=Direct(directReadings,1),completed,total,scanStep,
     headline=headline.Text,subtitle=subtitle.Text,primary=primary.Text,canPower=primary.Enabled,
@@ -476,7 +550,7 @@ sealed partial class PanelApp : Form {
   case "panel:folder":DesktopAction("folder");break;
   case "panel:shortcut":DesktopAction("shortcut");break;
   case "panel:profile":
-   if(profiles.Enabled&&value is int&&(int)value>=0&&(int)value<profiles.Items.Count){int i=(int)value;showDirect=false;recommendation=null;profiles.SelectedIndex=i;Remember(((Entry)profiles.Items[i]).File);RefreshButtons();}break;
+   if(profiles.Enabled&&value is int&&(int)value>=0&&(int)value<profiles.Items.Count){int i=(int)value;showDirect=false;recommendation=null;recommendationBrowserOnly=false;profiles.SelectedIndex=i;Remember(((Entry)profiles.Items[i]).File);RefreshButtons();}break;
   case "panel:power":if(primary.Enabled)await PrimaryAction();break;
   case "panel:elevate":if(!IsAdmin())Elevate();break;
   case "panel:stop":if(stop.Enabled)StopAction();break;
@@ -494,7 +568,7 @@ sealed partial class PanelApp : Form {
   case "panel:update-flowseal":if(download.Enabled)await Download(true);break;
   }
  }
- bool startupEnabled,autoProfile;
+ bool startupEnabled,autoProfile,recommendationBrowserOnly;
  static bool ReadSwitch(string file){
   try{return File.Exists(file)&&new FileInfo(file).Length<=8&&File.ReadAllText(file)=="on";}
   catch(IOException){return false;}catch(UnauthorizedAccessException){return false;}
@@ -521,9 +595,9 @@ sealed partial class PanelApp : Form {
   if(cancel!=null||live!=null){StopAction();return;}
   if(engine==null){await Download(true);return;}
   if(!IsAdmin()){Elevate();return;}
+  if(recommendation!=null){await StartProfile(recommendation);return;}
   var selected=profiles.SelectedItem as Entry;
   if(selected!=null){await StartProfile(selected.File);return;}
-  if(recommendation!=null){await StartProfile(recommendation);return;}
   await Scan(true);
  }
  void OpenTelegram(){
@@ -557,7 +631,7 @@ sealed partial class PanelApp : Form {
   ownIcon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
   if(ownIcon!=null)Icon=ownIcon;
   trayMenu=new ContextMenuStrip();
-  trayMenu.Items.Add("Открыть Zapret Panel",null,(s,e)=>RestoreWindow());
+  trayMenu.Items.Add("Открыть FlowLink",null,(s,e)=>RestoreWindow());
   trayMenu.Items.Add(new ToolStripSeparator());
   trayState=(ToolStripMenuItem)trayMenu.Items.Add("");
   trayNetwork=(ToolStripMenuItem)trayMenu.Items.Add("");
@@ -570,7 +644,7 @@ sealed partial class PanelApp : Form {
    if(working||recovering){RestoreWindow();StopAction();while((working||recovering)&&!IsDisposed)await Task.Delay(150);}
    if(!IsDisposed)Close();
   });
-  tray=new NotifyIcon{Icon=Icon??SystemIcons.Application,Text="Zapret Panel",ContextMenuStrip=trayMenu,Visible=true};
+  tray=new NotifyIcon{Icon=Icon??SystemIcons.Application,Text="FlowLink",ContextMenuStrip=trayMenu,Visible=true};
   trayMenu.Opening+=(s,e)=>UpdateTray();
   tray.MouseDoubleClick+=(s,e)=>{if(e.Button==MouseButtons.Left)RestoreWindow();};
   FormClosed+=(s,e)=>{
@@ -583,11 +657,11 @@ sealed partial class PanelApp : Form {
   if(tray==null)return;
   string profile=live==null?"Профиль выключен":"Активен "+NameOf(activeProfile);
   string network=lastNetworkCheck==default(DateTime)?"HTTPS: не проверялся":"Последний HTTPS: "+lastNetworkCheck.ToString("g");
-  string proxy=telegramBusy?"Прокси запускается":proxyReady?"Локальный прокси запущен":"Прокси выключен";
+  string proxy=telegramBusy?(telegramInstalling?"Загрузка прокси":"Прокси запускается"):proxyReady?"Локальный прокси запущен":"Прокси выключен";
   trayState.Text=cancel!=null?"Идёт проверка":profile;
   trayNetwork.Text=network;trayProxy.Text=proxy;
   string tipText=trayState.Text+"\n"+(lastNetworkCheck==default(DateTime)?"Не проверялся":lastNetworkCheck.ToString("HH:mm"))+" · "+(proxyReady?"Прокси вкл.":"Прокси выкл.");
-  tray.Text=tipText.Length<=63?tipText:"Zapret Panel · "+(live==null?"Выключено":"Профиль активен");
+  tray.Text=tipText.Length<=63?tipText:"FlowLink · "+(live==null?"Выключено":"Профиль активен");
  }
  static string ShortTrayName(string text){var name=(text??"").Replace("&","&&");return name.Length>46?name.Substring(0,45)+"…":name;}
  bool expanded, dark;
@@ -661,7 +735,7 @@ sealed partial class PanelApp : Form {
   if(!webHost.StartupOnly)throw new IOException("Legacy layout was visible before WebView initialization.");
   await webHost.Start();
   if(!webHost.Active||!webHost.StartupOnly)throw new IOException("WebView did not replace startup screen.",webHost.LastFailure);
-  await webHost.AssertUi("document.querySelector('h1')?.textContent==='Zapret' && document.querySelectorAll('nav button').length===4","Wrong initial screen");
+  await webHost.AssertUi("document.querySelector('h1')?.textContent==='FlowLink' && document.querySelectorAll('nav button').length===4","Wrong initial screen");
  }
  internal async Task VerifyWebShell(string directory){
   await VerifyCleanStart();
@@ -677,7 +751,7 @@ sealed partial class PanelApp : Form {
  public PanelApp(bool demo=false) {
   preview=demo;
   if(!preview)Opacity=0;
-  Text="Zapret Panel Classic · Тест "+typeof(PanelApp).Assembly.GetName().Version.ToString(3)+"-test.7";StartPosition=FormStartPosition.Manual;
+  Text="FlowLink · "+typeof(PanelApp).Assembly.GetName().Version.ToString(3);StartPosition=FormStartPosition.Manual;
   AutoScaleDimensions=new SizeF(96,96);AutoScaleMode=AutoScaleMode.Dpi;Font=new Font("Segoe UI",10);
   MinimumSize=new Size(420,420);
   page.Dock=DockStyle.Fill;page.Padding=new Padding(16,12,16,12);page.ColumnCount=1;page.RowCount=6;
@@ -691,7 +765,7 @@ sealed partial class PanelApp : Form {
   Controls.Add(deck);
   header.Dock=DockStyle.Fill;header.AutoSize=true;header.ColumnCount=3;
   header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-  var title=Line("Zapret Panel",18,Color.Empty);title.Font=new Font("Segoe UI Semibold",18);title.Margin=new Padding(0,0,0,2);header.Controls.Add(title,0,0);
+  var title=Line("FlowLink",18,Color.Empty);title.Font=new Font("Segoe UI Semibold",18);title.Margin=new Padding(0,0,0,2);header.Controls.Add(title,0,0);
   themeCaption.Text="Тема";themeCaption.AutoSize=true;themeCaption.Anchor=AnchorStyles.Left;themeCaption.Margin=new Padding(0,0,8,0);
   theme.FlatStyle=FlatStyle.Flat;theme.DropDownStyle=ComboBoxStyle.DropDownList;theme.Width=148;theme.Anchor=AnchorStyles.Right;theme.DrawMode=DrawMode.OwnerDrawFixed;theme.ItemHeight=20;theme.DropDownWidth=150;
   theme.DrawItem+=(sender,e)=>{
@@ -730,7 +804,7 @@ sealed partial class PanelApp : Form {
   proxyCard.ColumnCount=2;proxyCard.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));proxyCard.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
   proxyTitle.Text="Telegram Desktop";proxyTitle.AutoSize=true;proxyTitle.Font=new Font("Segoe UI Semibold",11);proxyTitle.Margin=new Padding(0,4,8,2);
   proxyNote.AutoSize=true;proxyNote.Margin=new Padding(0,0,4,3);
-  proxyNote.Text=preview||File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Telegram","TgWsProxy_windows.exe"))?"Прокси выключен":"Добавьте TgWsProxy_windows.exe в папку Telegram";
+  proxyNote.Text=preview||File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Telegram","TgWsProxy_windows.exe"))?"Прокси выключен":"Telegram-прокси будет загружен автоматически";
   proxyCard.Controls.Add(proxyTitle,0,0);proxyCard.Controls.Add(proxyNote,0,1);
   SetupButton(telegram,"Включить",surface,ink);SetupButton(connectTelegram,"Подключить Telegram",surface,ink);
   telegram.Margin=new Padding(0,0,0,2);connectTelegram.Margin=new Padding(0,0,0,2);
@@ -792,7 +866,8 @@ sealed partial class PanelApp : Form {
   Shown+=async(s,e)=>{
    SetDetails(false);
    if(!preview){SizeCommonWindow();await StartWebUi();if(IsDisposed||closing)return;InitReleases();BeginInvoke(new Action(async()=>await CheckRelease(false)));}
-   if(automatic.Checked&&!preview)await Download(false);
+   if(!preview){BeginInvoke(new Action(async()=>await PrepareTelegram()));}
+   if(!preview&&(engine==null||automatic.Checked))await Download(false);
    if(!preview){await StartPreferredProfile();if(!closing&&!IsDisposed)StartRepair();}
   };
   updates.Interval=6*60*60*1000;updates.Tick+=async(s,e)=>{if(automatic.Checked)await Download(false);};if(!preview)updates.Start();
@@ -844,7 +919,7 @@ sealed partial class PanelApp : Form {
   again.Enabled=fastAll.Enabled=enabled&&live==null;
   profiles.Enabled=!working&&!recovering&&live==null;
   telegram.Enabled=!telegramBusy&&!preview;
-  telegram.Text=telegramBusy?"Запуск…":proxyReady?"Выключить":"Включить";
+  telegram.Text=telegramBusy?(telegramInstalling?"Загрузка…":"Запуск…"):proxyReady?"Выключить":"Включить";
   connectTelegram.Enabled=proxyReady&&!telegramBusy;ThemeButton(telegram,proxyReady);
   refresh.Enabled=!preview&&!working&&!refreshing&&!recovering;
   primary.Enabled=!preview&&(!refreshing||live!=null)&&(!recovering||cancel!=null)&&(!working||cancel!=null)&&!(updating&&engine==null);
@@ -853,7 +928,7 @@ sealed partial class PanelApp : Form {
   else if(live!=null){headline.Text="Активен "+NameOf(activeProfile);subtitle.Text="При закрытии окна профиль продолжит работать в трее.";primary.Text="Остановить";}
   else if(engine==null){headline.Text="Flowseal не загружен";subtitle.Text="Движок скачивается из официального релиза Flowseal.";primary.Text=updating?"Загрузка…":"Загрузить Flowseal";}
   else if(!IsAdmin()&&!preview){headline.Text="Выключено";subtitle.Text="Для поиска и запуска Windows запросит права администратора.";primary.Text="Разрешить запуск";}
-  else if(recommendation!=null){headline.Text="Найден "+NameOf(recommendation);subtitle.Text="Оба HTTPS-адреса ответили. Профиль пока выключен.";primary.Text="Включить "+NameOf(recommendation);}
+  else if(recommendation!=null){headline.Text="Найден "+NameOf(recommendation);subtitle.Text=recommendationBrowserOnly?"Discord подтверждён дважды. YouTube панелью не подтверждён; проверь в браузере. Профиль пока выключен.":"Оба HTTPS-адреса ответили дважды. Профиль пока выключен.";primary.Text="Включить "+NameOf(recommendation);}
   else {headline.Text="Выключено";subtitle.Text="Выбери профиль или запусти поиск.";primary.Text="Найти рабочий ALT";}
   var chosen=profiles.SelectedItem as Entry;if(chosen!=null&&!working&&live==null&&(IsAdmin()||preview))primary.Text="Включить "+NameOf(chosen.File);
   actionHint.Text=primary.Text;primary.AccessibleName=primary.Text;tip.SetToolTip(primary,primary.Text);
@@ -863,7 +938,7 @@ sealed partial class PanelApp : Form {
   if(webHost!=null)webHost.Push();
  }
  void Populate() {
-  grid.Rows.Clear();profiles.Items.Clear(); recommendation=null;scanStep="";completed=total=0;
+  grid.Rows.Clear();profiles.Items.Clear(); recommendation=null;recommendationBrowserOnly=false;scanStep="";completed=total=0;
   if(engine!=null)foreach(string x in engine.Profiles()){grid.Rows.Add(x,"—","—","Не проверен");profiles.Items.Add(new Entry{File=x});}
   if(!preview&&engine!=null){
    var pref=Preferred();profiles.SelectedItem=profiles.Items.Cast<Entry>().FirstOrDefault(x=>x.File==pref);
@@ -900,7 +975,7 @@ sealed partial class PanelApp : Form {
   var elapsed=Stopwatch.StartNew();
   try {
    var req=(HttpWebRequest)WebRequest.Create(url);req.Timeout=timeout;req.ReadWriteTimeout=timeout;
-   req.Proxy=null;req.KeepAlive=false;req.AllowAutoRedirect=false;req.UserAgent="ZapretPanel/0.1";
+   req.Proxy=null;req.KeepAlive=false;req.AllowAutoRedirect=false;req.UserAgent="FlowLink/1.1.3";
    using(cancel.Register(()=>req.Abort()))using(var r=(HttpWebResponse)req.GetResponse()) return (int)r.StatusCode==200||(int)r.StatusCode==204?"HTTP "+(int)r.StatusCode+" | "+elapsed.ElapsedMilliseconds:"HTTP "+(int)r.StatusCode;
   }catch(WebException e){using(var r=e.Response as HttpWebResponse){if(r!=null)return "HTTP "+(int)r.StatusCode;}return cancel.IsCancellationRequested?"Отменено":e.Status==WebExceptionStatus.Timeout?"Тайм-аут":"Нет связи";}
  }
@@ -956,25 +1031,27 @@ sealed partial class PanelApp : Form {
   refreshing=true;singleProbe=new CancellationTokenSource();status.Text="Проверяю DNS YouTube…";RefreshButtons();
   try{
    var t=singleProbe.Token;var dns=await PrepareDns(t);
-   var results=await Pair(t,3500,dns);
+   var results=await InitialPair(t,3500,dns);
    if(closing||IsDisposed)return;
    showDirect=true;directTime=Stamp();directReadings=results;lastNetworkCheck=DateTime.Now;
    status.Text=dns??("HTTPS без Zapret проверен в "+lastNetworkCheck.ToString("HH:mm:ss")+".");
   }catch(OperationCanceledException){if(!closing&&!IsDisposed)status.Text="Проверка отменена";}
   finally{singleProbe.Dispose();singleProbe=null;refreshing=false;if(!closing&&!IsDisposed)RefreshButtons();}
  }
+ internal static int FailureMask(string[] pair){return DiscordOk(pair[0])?0:1;}
  async Task RefreshNetwork(bool watch=false) {
   if(live==null||working||refreshing||recovering)return;
   var running=live;bool switchNow=false;refreshing=true;singleProbe=new CancellationTokenSource();RefreshButtons();
   try {
    var t=singleProbe.Token;var dns=await PrepareDns(t);
-   var res=await Pair(t,3500,dns);
+   var res=await InitialPair(t,3500,dns);
    if(IsDisposed||closing||live!=running)return;
    liveTime=Stamp();liveReadings=res;lastNetworkCheck=refreshedAt=DateTime.Now;
    if(dns!=null){status.Text=dns;return;}
-   int failed=(DiscordOk(res[0])?0:1)|(YouOk(res[1])?0:2);
+   int failed=FailureMask(res);
    if(watch||failed==0)switchNow=gate.Sample(failed)&&watch&&autoSwitch.Checked&&DateTime.UtcNow>=retryAfter;
-   if(!watch)status.Text="HTTPS проверен в "+refreshedAt.ToString("HH:mm:ss")+". Это не пинг голосового чата.";
+   if(!YouOk(res[1])&&DiscordOk(res[0]))status.Text="Discord доступен; YouTube панелью не подтверждён. Проверь YouTube в браузере.";
+   else if(!watch)status.Text="HTTPS проверен в "+refreshedAt.ToString("HH:mm:ss")+". Это не пинг голосового чата.";
    else if(failed!=0&&gate.SeenHealthy&&!switchNow) status.Text="Один из HTTPS-адресов не отвечает. Перепроверю.";
   }catch(OperationCanceledException){if(!closing&&!IsDisposed)status.Text="Проверка отменена";}
   finally{singleProbe.Dispose();singleProbe=null;refreshing=false;if(!closing&&!IsDisposed)RefreshButtons();}
@@ -986,7 +1063,7 @@ sealed partial class PanelApp : Form {
 
 
  string BuildReport(){
-  var report=new StringBuilder("Zapret Panel Classic · "+typeof(PanelApp).Assembly.GetName().Version.ToString(3)).AppendLine()
+  var report=new StringBuilder("FlowLink · "+typeof(PanelApp).Assembly.GetName().Version.ToString(3)).AppendLine()
    .AppendLine("Последняя проверка DNS Windows · "+systemDns+" | Контроль · "+controlDns)
    .AppendLine("Задержка HTTPS | Discord | YouTube")
    .AppendLine("Без Zapret "+directTime+" | "+Anonymous(Direct(directReadings,0))+" | "+Anonymous(Direct(directReadings,1)));
@@ -1005,10 +1082,20 @@ sealed partial class PanelApp : Form {
   if(proxyJob!=null){proxyJob.Dispose();proxyJob=null;}
   if(proxyProcess!=null){proxyProcess.Dispose();proxyProcess=null;}
  }
+ async Task PrepareTelegram(){
+  if(telegramBusy||proxyReady||preview||closing)return;
+  telegramBusy=true;telegramInstalling=true;proxyNote.Text="Проверяю и загружаю Telegram-прокси…";RefreshButtons();
+  try{
+   await Task.Run(()=>TelegramApp.EnsureBundled());
+   if(!closing&&!IsDisposed)proxyNote.Text="Прокси выключен";
+  }catch(Exception){
+   if(!closing&&!IsDisposed)proxyNote.Text="Не удалось подготовить прокси. Нажмите «Включить» для повтора.";
+  }finally{telegramBusy=false;telegramInstalling=false;if(!closing&&!IsDisposed)RefreshButtons();}
+ }
  async Task ToggleTelegram() {
   if(telegramBusy||preview)return;
-  if(proxyReady){StopProxy();proxyNote.Text=preview||File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Telegram","TgWsProxy_windows.exe"))?"Прокси выключен":"Добавьте TgWsProxy_windows.exe в папку Telegram";RefreshButtons();return;}
-  telegramBusy=true;RefreshButtons();proxyNote.Text="Проверяю файл Telegram…";
+  if(proxyReady){StopProxy();proxyNote.Text=preview||File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Telegram","TgWsProxy_windows.exe"))?"Прокси выключен":"Telegram-прокси будет загружен автоматически";RefreshButtons();return;}
+  telegramBusy=true;RefreshButtons();proxyNote.Text="Проверяю и при необходимости загружаю Telegram…";
   try{
    var exe=await Task.Run(()=>TelegramApp.GetVerified());
    if(closing||IsDisposed)return;
@@ -1036,6 +1123,7 @@ sealed partial class PanelApp : Form {
    if(!closing&&!IsDisposed){proxyNote.Text="Не удалось запустить прокси";status.Text=e.Message;}
   }finally{telegramBusy=false;if(!closing&&!IsDisposed)RefreshButtons();}
  }
+ internal static string RecoveryChoice(string previous,string candidate,bool partial){return !partial&&!String.IsNullOrEmpty(candidate)?candidate:previous;}
  async Task Recover() {
   if(recovering||working||refreshing||!autoSwitch.Checked||live==null||DateTime.UtcNow<retryAfter)return;
   recovering=true;abortRecovery=false;retryAfter=DateTime.UtcNow.AddMinutes(5);
@@ -1046,8 +1134,8 @@ sealed partial class PanelApp : Form {
    if(abortRecovery||!autoSwitch.Checked||closing)return;
    await Scan(true,false,previous);
    if(abortRecovery||!autoSwitch.Checked||closing)return;
-   if(directReadings!=null&&YouTubeDns.Diagnostic(directReadings[1]))return;
-   string next=recommendation??previous;
+   if(engine.Running()||Engine.ExternalRunning()){status.Text="Предыдущий процесс ещё не завершился. Автосмена отменена.";return;}
+   string next=RecoveryChoice(previous,recommendation,recommendationBrowserOnly);
    if(next==null)return;
    await StartProfile(next);
    if(live!=null)status.Text=next==previous?"Запасной ALT не подтверждён. Возвращён "+NameOf(previous)+".":"Автосмена: "+NameOf(previous)+" → "+NameOf(next)+".";
@@ -1057,20 +1145,21 @@ sealed partial class PanelApp : Form {
  async Task Scan(bool fast,bool all=false,string exclude=null) {
   if(engine==null||live!=null||working||refreshing||!IsAdmin())return;
   if(Engine.ExternalRunning()){status.Text="Уже есть активная копия Zapret. Останови её вручную перед тестом.";return;}
-  completed=0;total=grid.Rows.Count;scanStep="Без Zapret";recommendation=null;working=true;cancel=new CancellationTokenSource();var t=cancel.Token;RefreshButtons();
-  int best=-1;var winners=new List<DataGridViewRow>();
+  if(recommendation!=null)profiles.SelectedItem=profiles.Items.Cast<Entry>().FirstOrDefault(x=>x.File==Preferred());
+  completed=0;total=grid.Rows.Count;scanStep="Без Zapret";recommendation=null;recommendationBrowserOnly=false;working=true;cancel=new CancellationTokenSource();var t=cancel.Token;RefreshButtons();
+  int best=-1,bestDelay=Int32.MaxValue;DataGridViewRow winner=null;
   try {
 
    status.Text="Проверяю DNS YouTube…";
    var dns=await PrepareDns(t);t.ThrowIfCancellationRequested();
    status.Text=dns??"Проверяю связь без профиля…";
-   var baseline=await Pair(t,fast?2000:4500,dns); t.ThrowIfCancellationRequested();lastNetworkCheck=DateTime.Now;
+   var baseline=await InitialPair(t,fast?2000:4500,dns); t.ThrowIfCancellationRequested();lastNetworkCheck=DateTime.Now;
    int tested=0;
    directReadings=baseline;directTime=Stamp();showDirect=true;RefreshButtons();
-   if(SkipProfiles(fast,all,baseline)){status.Text="Оба сервиса отвечают без Zapret. Выбор профиля сохранён.";return;}
+   if(recovering&&SkipProfiles(fast,all,baseline)){status.Text="Оба сервиса отвечают без Zapret. Выбор профиля сохранён.";return;}
    foreach(DataGridViewRow row in grid.Rows)for(int c=1;c<=3;c++){row.Cells[c].Value=c==3?"Не проверен":"—";row.Cells[c].Style.ForeColor=Color.Empty;}
    foreach(DataGridViewRow r in grid.Rows)r.Tag=null;
-   if(recovering&&dns!=null){abortRecovery=true;status.Text=dns;return;}
+   if(recovering&&dns!=null){status.Text=dns;return;}
    var previous=Preferred();
    foreach(DataGridViewRow row in grid.Rows.Cast<DataGridViewRow>().Where(x=>!String.Equals((string)x.Cells[0].Value,exclude,StringComparison.OrdinalIgnoreCase)).OrderBy(x=>fast&&String.Equals((string)x.Cells[0].Value,previous,StringComparison.OrdinalIgnoreCase)?0:1)) {
     tested++;scanStep=NameOf(Convert.ToString(row.Cells[0].Value));
@@ -1083,14 +1172,24 @@ sealed partial class PanelApp : Form {
       }else{
       var res=await Pair(t,fast?2000:4500,dns==YouTubeDns.Missing?dns:null); t.ThrowIfCancellationRequested();lastNetworkCheck=DateTime.Now;
       bool d=DiscordOk(res[0]), y=YouOk(res[1]);
-      if(d&&y&&!all){var repeat=await Pair(t,fast?2600:4500,null);t.ThrowIfCancellationRequested();d=DiscordOk(repeat[0]);y=YouOk(repeat[1]);res=repeat;}
-      row.Cells[1].Value=ResultText(res[0],d);row.Cells[2].Value=ResultText(res[1],y);row.Cells[3].Value=d&&y?"2 из 2":d||y?"1 из 2":"0 из 2";
+      int dms=d?DelayOf(res[0]):Int32.MaxValue, yms=y?DelayOf(res[1]):Int32.MaxValue;
+      string dr=ResultText(res[0],d), yr=ResultText(res[1],y);
+      bool confirm=!fast||!all;
+      if(confirm&&((d&&y)||(d&&fast&&!all&&!recovering))){
+       var repeat=await Pair(t,fast?2600:4500,dns==YouTubeDns.Missing?dns:null);t.ThrowIfCancellationRequested();
+       bool d2=DiscordOk(repeat[0]),y2=YouOk(repeat[1]);
+       dms=Math.Max(dms,d2?DelayOf(repeat[0]):Int32.MaxValue);yms=Math.Max(yms,y2?DelayOf(repeat[1]):Int32.MaxValue);
+       dr=d&&d2?"ОК · "+dms+" мс": d!=d2?"Нестабильно":ResultText(repeat[0],false);
+       yr=y&&y2?"ОК · "+yms+" мс": y!=y2?"Нестабильно":ResultText(repeat[1],false);
+       d=d&&d2;y=y&&y2;
+      }
+      row.Cells[1].Value=dr;row.Cells[2].Value=yr;
+      row.Cells[3].Value=d&&y?"2 из 2":d||y?"1 из 2":"0 из 2";
       if(d)row.Cells[1].Style.ForeColor=mint;if(y)row.Cells[2].Style.ForeColor=healthy;
-      int score=(d?1:0)+(y?1:0);
-      if(score>best){best=score;winners.Clear();} if(score==best)winners.Add(row);
-
+      int score=d&&y?2:d&&fast&&!all&&!recovering?1:0;
+      int latency=score==2?Math.Max(dms,yms):dms;
+      if(score>0&&(score>best||score==best&&latency<bestDelay)){best=score;bestDelay=latency;winner=row;}
       UpdateChips();
-      if(fast&&!all&&score==2)break;
       }
      }
     }finally{
@@ -1102,13 +1201,26 @@ sealed partial class PanelApp : Form {
     if(engine.Running())throw new InvalidOperationException("Предыдущий профиль не завершился. Следующий не запущен.");
    }
    t.ThrowIfCancellationRequested();
-   if(best>0&&dns!=YouTubeDns.Missing) {
-
-    foreach(var row in winners){row.Cells[3].Style.ForeColor=mint;if(best==2)row.Cells[3].Value="Оба доступны";}
-    if(fast&&!all&&best==2&&!(DiscordOk(baseline[0])&&YouOk(baseline[1]))){showDirect=false;recommendation=(string)winners[0].Cells[0].Value;Remember(recommendation);profiles.SelectedItem=profiles.Items.Cast<Entry>().FirstOrDefault(x=>x.File==recommendation);}
+   bool automatic=fast&&!all;
+   if(winner!=null){
+    winner.Cells[3].Style.ForeColor=best==2?mint:Color.Empty;
+    if(automatic){
+     recommendationBrowserOnly=best==1;
+     recommendation=(string)winner.Cells[0].Value;
+     winner.Cells[3].Value=best==2?"Рекомендован · 2 из 2":"Рекомендован · Discord";
+     profiles.SelectedItem=profiles.Items.Cast<Entry>().FirstOrDefault(x=>x.File==recommendation);
+     showDirect=false;
+    }
    }
-   if(dns==YouTubeDns.Missing){status.Text=dns+". Проверен только Discord. Профиль не выбран.";return;}
-   status.Text=(DiscordOk(baseline[0])&&YouOk(baseline[1]))?"Оба адреса отвечали и без Zapret. Тест не доказал, что профиль нужен.":all?("Сравнение: "+tested+" из "+grid.Rows.Count+". Профиль не включён."):fast&&best==2?("Подходящий профиль найден. Проверено "+tested+" из "+grid.Rows.Count+". Он не оставлен включённым."):best>0?"Готово. Лучшие ответы подсвечены. Ни один профиль не оставлен включённым.":fast?"Быстрый поиск не нашёл профиль. Попробуй полную проверку с более длинным тайм-аутом.":"Ни один профиль не прошёл проверку HTTPS.";
+   if(automatic&&winner!=null){
+    status.Text="Сравнено "+tested+" из "+total+". "+(best==2?"Оба сервиса подтверждены дважды.":"Discord подтверждён дважды; YouTube не проверен панелью — проверь в браузере.")+" Выбран лучший профиль по задержке. Профиль не включён.";
+    if(DiscordOk(baseline[0])&&YouOk(baseline[1]))status.Text+=" Без профиля оба сервиса тоже доступны; необходимость профиля не доказана.";
+    else if(DiscordOk(baseline[0])&&best==1)status.Text+=" Discord доступен и без профиля; необходимость профиля для браузера не подтверждена.";
+   }else if(automatic){
+    status.Text="Ни один профиль не подтверждён для автоподбора. "+(dns==YouTubeDns.Missing?"Проверен только Discord. YouTube проверь в браузере.":"Попробуй полную проверку.");
+   }else status.Text="Сравнение: "+tested+" из "+total+". Профиль не включён.";
+   if(automatic&&winner==null&&DiscordOk(baseline[0])&&YouOk(baseline[1]))status.Text+=" Без профиля оба сервиса доступны.";
+
   } catch(OperationCanceledException){if(recovering)abortRecovery=true;status.Text="Проверка остановлена. Профиль не оставлен включённым.";}
   catch(Exception e){status.Text="Проверка остановлена: "+e.Message;}
   finally{scanStep="";cancel.Dispose();cancel=null;working=false;Adopt();RefreshButtons();}
@@ -1173,19 +1285,35 @@ sealed partial class PanelApp : Form {
 
 sealed partial class PanelApp {
  string systemDns="Не проверено",controlDns="Не использован",diagnosticAddress;
+ bool googleAttempted;
+ async Task<bool> TryGoogleDns(CancellationToken t){
+  if(googleAttempted)return diagnosticAddress!=null;
+  googleAttempted=true;controlDns="Проверка…";
+  string value;try{value=await DiagnosticDns.Lookup(t);t.ThrowIfCancellationRequested();}
+  catch(OperationCanceledException){controlDns="Отменено";throw;}
+  System.Net.IPAddress ip;
+  if(!System.Net.IPAddress.TryParse(value,out ip)){controlDns=value;return false;}
+  diagnosticAddress=value;controlDns=DiagnosticDns.Found+" · только панель";return true;
+ }
+ async Task<string[]> InitialPair(CancellationToken t,int timeout,string dns){
+  var pair=await Pair(t,timeout,dns);
+  // A working OS resolver can still return an unusable address. Try one guarded alternate route.
+  if(!YouOk(pair[1])&&!googleAttempted&&dns!=YouTubeDns.Offline){
+   if(await TryGoogleDns(t)){
+    pair[1]=await DiagnosticDns.Measure(diagnosticAddress,t,timeout);
+    t.ThrowIfCancellationRequested();
+   }
+  }
+  return pair;
+ }
  async Task<string> PrepareDns(CancellationToken t){
-  diagnosticAddress=null;systemDns="Проверка…";controlDns="Не использован";
+  diagnosticAddress=null;googleAttempted=false;systemDns="Проверка…";controlDns="Не использован";
   try{
    var result=await YouTubeDns.Check(t);
    systemDns=result??DiagnosticDns.Found;
-   if(result!=YouTubeDns.Missing)return result;
-   controlDns="Проверка…";
-   string value=await DiagnosticDns.Lookup(t);
-   t.ThrowIfCancellationRequested();
-   System.Net.IPAddress ip;
-   if(!System.Net.IPAddress.TryParse(value,out ip)){controlDns=value;return result;}
-   diagnosticAddress=value;controlDns=DiagnosticDns.Found+" · только панель";
-   return null;
+   if(result==null||result==YouTubeDns.Offline)return result;
+   if(await TryGoogleDns(t))return null;
+   return result;
   }catch(OperationCanceledException){
    if(systemDns=="Проверка…")systemDns="Отменено";
    if(controlDns=="Проверка…")controlDns="Отменено";

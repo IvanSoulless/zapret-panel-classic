@@ -12,7 +12,7 @@ for key,value in [('!IsAdmin()','false'),('Engine.ExternalRunning()','TestRun.Ac
 s=s[:a]+scan.replace('catch(Exception e){status','catch(Exception e){Console.WriteLine(e);status')+s[b:]
 s=s.replace('YouTubeDns.Check(t)','TestRun.Lookup(t)').replace('Engine.ExternalRunning()','TestRun.Active')
 s=s.replace('return Task.Run(()=>Probe(url,t,timeout),t);','return TestRun.Request(url,t);')
-s=s.replace('DiagnosticDns.Lookup(t)','Task.FromResult(TestRun.Control)').replace('DiagnosticDns.Measure(diagnosticAddress,t,timeout)','TestRun.Request(YouTubeDns.Url,t)')
+s=s.replace('DiagnosticDns.Lookup(t)','TestRun.GoogleLookup(t)').replace('DiagnosticDns.Measure(diagnosticAddress,t,timeout)','TestRun.Measure(t)')
 assert 'DiagnosticDns.Lookup(' not in s and 'DiagnosticDns.Measure(' not in s
 assert 'YouTubeDns.Check(' not in s and '()=>Probe(' not in s
 (d/'PanelFixture.cs').write_text(s,encoding='utf8')

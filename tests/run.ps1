@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Stop'
 Set-Location "$PSScriptRoot/../src"
 $folder = Join-Path $PWD '.build'
 $sdk = Join-Path $folder 'sdk'
-if (!(Test-Path "$folder/ZapretPanel.exe")) { throw 'Run src/build.ps1 first' }
+if (!(Test-Path "$folder/FlowLink.exe")) { throw 'Run src/build.ps1 first' }
 python fixtures.py
 if ($LASTEXITCODE -ne 0) { throw 'Fixture generation failed' }
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'

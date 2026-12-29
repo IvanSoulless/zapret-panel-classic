@@ -653,7 +653,7 @@ internal sealed class WindowsDns : IDnsPort {
   var token=CancellationToken.None;
   var result=DiagnosticDns.Lookup(token).GetAwaiter().GetResult();
   IPAddress address;
-  return IPAddress.TryParse(result,out address)&&DiagnosticDns.Measure(result,token,4000).GetAwaiter().GetResult().StartsWith("HTTP 204 | ",StringComparison.Ordinal);
+  return IPAddress.TryParse(result,out address)&&DiagnosticDns.MeasureSsl(result,token,4000).GetAwaiter().GetResult().StartsWith("HTTP 204 | ",StringComparison.Ordinal);
  }
 }
 
@@ -854,7 +854,7 @@ internal static class TrialProbe {
   if(answer.Item1!=null||!https)return answer.Item1;
   if(String.IsNullOrEmpty(answer.Item2))return "Нет IPv4 для HTTPS";
   try{
-   var tls=DiagnosticDns.Measure(answer.Item2,CancellationToken.None,4000);
+   var tls=DiagnosticDns.MeasureSsl(answer.Item2,CancellationToken.None,4000);
    if(!tls.Wait(5000))return "Тайм-аут HTTPS";
    return tls.Result.StartsWith("HTTP 204 | ",StringComparison.Ordinal)?null:"HTTPS · "+tls.Result;
   }catch{return "Не удалось подтвердить HTTPS или сертификат";}

@@ -66,7 +66,7 @@ internal sealed class PanelWebHost : Panel {
  readonly Func<object> state;
  readonly Func<string,object,Task> dispatch;
  readonly Panel startup=new Panel{Dock=DockStyle.Fill,BackColor=Color.FromArgb(9,9,11)};
- readonly Label message=new Label{Text="Открываю Zapret Panel…",ForeColor=Color.FromArgb(238,237,244),Font=new Font("Segoe UI",13),TextAlign=ContentAlignment.MiddleCenter,Dock=DockStyle.Fill};
+ readonly Label message=new Label{Text="Открываю FlowLink…",ForeColor=Color.FromArgb(238,237,244),Font=new Font("Segoe UI",13),TextAlign=ContentAlignment.MiddleCenter,Dock=DockStyle.Fill};
  readonly FlowLayoutPanel fix=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=54,Visible=false,Padding=new Padding(12,5,12,4)};
  WebView2 web;
  const string UiAddress="https://zapret-panel.invalid/index.html";
@@ -93,7 +93,7 @@ internal sealed class PanelWebHost : Panel {
  [MethodImpl(MethodImplOptions.NoInlining)]
  internal async Task Start(){
   if(starting||active||IsDisposed)return;starting=true;
-  startup.Show();startup.BringToFront();fix.Hide();message.Text="Открываю Zapret Panel…";
+  startup.Show();startup.BringToFront();fix.Hide();message.Text="Открываю FlowLink…";
   try{
    string dir=PanelWebKit.SetupLoader();
    CoreWebView2Environment.SetLoaderDllFolderPath(dir);
